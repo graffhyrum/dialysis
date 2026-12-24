@@ -1,0 +1,18 @@
+namespace clean
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n = double(3u64)
+    std.sys.Stdio.write_out("clean: ${n}\n")?
+}
+
+priv fn double(x: u64) -> u64 {
+    add(x, x)
+}
+
+priv fn add(a: u64, b: u64) -> u64 {
+    a + b
+}
+
+test "double adds a number to itself" {
+    assert double(4u64) == 8u64
+}

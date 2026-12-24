@@ -1,0 +1,45 @@
+namespace violating
+
+pub fn export_one() -> u64 { 1u64 }
+pub fn export_two() -> u64 { 2u64 }
+pub fn export_three() -> u64 { 3u64 }
+pub fn export_four() -> u64 { 4u64 }
+pub fn export_five() -> u64 { 5u64 }
+pub fn export_six() -> u64 { 6u64 }
+pub fn export_seven() -> u64 { 7u64 }
+
+pub fn busy(x: u64) -> u64 {
+    let acc: u64 = 0u64
+    if x > 1u64 { acc = acc + 1u64 }
+    if x > 2u64 { acc = acc + 1u64 }
+    if x > 3u64 { acc = acc + 1u64 }
+    if x > 4u64 { acc = acc + 1u64 }
+    if x > 5u64 { acc = acc + 1u64 }
+    if x > 6u64 { acc = acc + 1u64 }
+    if x > 7u64 { acc = acc + 1u64 }
+    if x > 8u64 { acc = acc + 1u64 }
+    if x > 9u64 { acc = acc + 1u64 }
+    if x > 10u64 { acc = acc + 1u64 }
+    if x > 11u64 { acc = acc + 1u64 }
+    if x > 12u64 { acc = acc + 1u64 }
+    if x > 13u64 { acc = acc + 1u64 }
+    if x > 14u64 { acc = acc + 1u64 }
+    if x > 15u64 { acc = acc + 1u64 }
+    if x > 16u64 { acc = acc + 1u64 }
+    if x > 17u64 { acc = acc + 1u64 }
+    acc
+}
+
+priv fn double(x: u64) -> u64 {
+    x + x
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n = double(3u64)
+    std.sys.Stdio.write_out("violating: ${n}\n")?
+}
+
+test "checks nothing" {
+    let x: u64 = 1u64
+    let _ = x + 1u64
+}

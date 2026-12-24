@@ -41,7 +41,7 @@ priv fn collect_facts(cwd: str, files: Vec<str>) -> Facts needs { std.sys.Proces
     }
     let lint_root = std.json.Cursor.new(std.bytes.of_str(lint_out.stdout))
     let lint_count = lint_root.u64_or("count", 0u64) ?? 0u64
-    let lint_findings = parse_lint_findings(lint_out.stdout, lint_count)
+    let lint_findings = parse_lint_findings(lint_out.stdout, lint_count, file_facts)
     let (max_cc, avg_depth) = parse_smells(smells_out.stdout)
     let outline = parse_outline(outline_out.stdout)
     let cycles = parse_cycles(deps_out.stdout)
@@ -87,7 +87,9 @@ priv fn scan_call_edges(decls: Vec<Decl>, lines: Vec<str>) -> Vec<CallEdge> {
     let owner: str = ""
     for line in lines {
         let here = decl_at(decls, n)
-        let owner = if here.is_empty() { owner } else { here }
+        if !here.is_empty() {
+            owner = if here.starts_with("test:") { "" } else { here }
+        }
         if !owner.is_empty() {
             for callee in names {
                 if callee != owner && has_call(line, callee) {
@@ -100,7 +102,7 @@ priv fn scan_call_edges(decls: Vec<Decl>, lines: Vec<str>) -> Vec<CallEdge> {
     edges
 }
 
-priv fn parse_lint_findings(text: str, count: u64) -> Vec<Finding> {
+priv fn parse_lint_findings(text: str, count: u64, files: Vec<FileFacts>) -> Vec<Finding> {
     let out: Vec<Finding> = []
     if count == 0u64 { return out }
     let root = std.json.Cursor.new(std.bytes.of_str(text))
@@ -114,6 +116,10 @@ priv fn parse_lint_findings(text: str, count: u64) -> Vec<Finding> {
         let line = cursor_u64(span, "line", 0u64)
         let site = item.field("site") catch { std.json.Bad { .. } => std.json.Cursor.new([]) }
         let file = if file == "?" { cursor_str(site, "file", "?") } else { file }
+        let line = if line == 0u64 { cursor_u64(site, "line", 0u64) } else { line }
+        let (file, line) = if file == "?" {
+            find_site(files, short_name(cursor_str(item, "def_name", "")))
+        } else { (file, line) }
         out.push(Finding { check: "lint", file, line, rule, message })
         continue(c)
     }
@@ -176,8 +182,14 @@ priv fn parse_package(text: str) -> (str, str, str) {
 }
 
 priv fn decl_head(line: str) -> Option<(str, str, str)> {
+    if line.starts_with("test \"") {
+        let end = line.find_from("\"", 6u64) catch { NotFound { .. } => return .None }
+        return .Some(("priv", "test", "test:${line[6..end].clone()}"))
+    }
     let vis = if line.starts_with("pub ") { "pub" } else { "priv" }
-    let rest = if line.starts_with("pub ") { line[4..].clone() } else { line.clone() }
+    let rest = if line.starts_with("pub ") { line[4..].clone() }
+        else if line.starts_with("priv ") { line[5..].clone() }
+        else { line.clone() }
     let kind = ""
     if rest.starts_with("fn ") { kind = "fn" }
     else if rest.starts_with("struct ") { kind = "struct" }
@@ -189,15 +201,24 @@ priv fn decl_head(line: str) -> Option<(str, str, str)> {
 }
 
 priv fn is_decl_start(line: str) -> bool {
-    line.starts_with("pub fn ") || line.starts_with("fn ")
-        || line.starts_with("pub struct ") || line.starts_with("struct ")
-        || line.starts_with("pub enum ") || line.starts_with("enum ")
-        || line.starts_with("pub trait ") || line.starts_with("trait ")
+    line.starts_with("test \"") || line.starts_with("pub fn ") || line.starts_with("priv fn ") || line.starts_with("fn ")
+        || line.starts_with("pub struct ") || line.starts_with("priv struct ") || line.starts_with("struct ")
+        || line.starts_with("pub enum ") || line.starts_with("priv enum ") || line.starts_with("enum ")
+        || line.starts_with("pub trait ") || line.starts_with("priv trait ") || line.starts_with("trait ")
 }
 
 priv fn decl_at(decls: Vec<Decl>, line: u64) -> str {
     for d in decls { if d.line == line { return d.name.clone() } }
     ""
+}
+
+priv fn find_site(files: Vec<FileFacts>, name: str) -> (str, u64) {
+    for f in files {
+        for d in f.decls {
+            if d.name == name || d.name == "test:$name" { return (d.file.clone(), d.line) }
+        }
+    }
+    ("?", 0u64)
 }
 
 priv fn has_call(line: str, callee: str) -> bool {

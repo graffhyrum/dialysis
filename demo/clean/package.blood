@@ -1,0 +1,5 @@
+Package {
+    name: "clean"
+    version: "0.1.0"
+    entry: "clean.main"
+}
