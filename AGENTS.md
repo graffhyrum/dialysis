@@ -4,3 +4,5 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 
 Full gate (run all of it after edits; `blood lint --json` must report `"count":0`):
 `blood check && blood test && blood lint --json` (with `count == 0`), then `blood run -- full .` and `./demo/demo.sh`.
+
+Stepdown auto-repairs caller-before-callee order in both `full` and `commit` modes before the other checks run. Repair moves whole blocks, verifies the result with `blood check`, and reports `stepdown:repair_failed` without modifying the file on cycles or failed verification.
