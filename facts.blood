@@ -1,0 +1,264 @@
+namespace dialysis
+
+pub struct FileFacts {
+    pub file: str,
+    pub lines: u64,
+    pub decls: Vec<Decl>,
+    pub edges: Vec<CallEdge>
+}
+
+pub struct Facts {
+    pub check_status: u8,
+    pub check_detail: str,
+    pub lint_count: u64,
+    pub lint_findings: Vec<Finding>,
+    pub max_cc: u64,
+    pub avg_depth: f64,
+    pub cycles: Vec<str>,
+    pub outline: Vec<Decl>,
+    pub files: Vec<FileFacts>,
+    pub ns: str,
+    pub entry: str,
+    pub package_name: str,
+    pub elapsed_ms: u64
+}
+
+priv fn collect_facts(cwd: str, files: Vec<str>) -> Facts needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let check_out = run_blood(["check", "--all-errors"], cwd)?
+    let lint_out = run_blood(["lint", "--json"], cwd)?
+    let smells_out = run_blood(["map", "--smells", "--json"], cwd)?
+    let outline_out = run_blood(["map", "--outline", "--json"], cwd)?
+    let deps_out = run_blood(["map", "--deps", "--json"], cwd)?
+    let package_text = std.sys.Fs.read_text(std.path.join(cwd, "package.blood"))?
+    let (package_name, ns, entry) = parse_package(package_text)
+    let file_facts: Vec<FileFacts> = []
+    for file in files {
+        let text = std.sys.Fs.read_text(std.path.join(cwd, file))?
+        let lines = std.text.lines(text)
+        let decls = scan_source(file, text)?
+        let edges = scan_call_edges(decls, lines)
+        file_facts.push(FileFacts { file: file.clone(), lines: lines.len(), decls, edges })
+    }
+    let lint_root = std.json.Cursor.new(std.bytes.of_str(lint_out.stdout))
+    let lint_count = lint_root.u64_or("count", 0u64) ?? 0u64
+    let lint_findings = parse_lint_findings(lint_out.stdout, lint_count)
+    let (max_cc, avg_depth) = parse_smells(smells_out.stdout)
+    let outline = parse_outline(outline_out.stdout)
+    let cycles = parse_cycles(deps_out.stdout)
+    let detail = first_line(check_out.stdout)
+    let detail = if detail.is_empty() { first_line(check_out.stderr) } else { detail }
+    Facts {
+        check_status: exit_code(check_out.status), check_detail: detail,
+        lint_count, lint_findings, max_cc, avg_depth, cycles, outline,
+        files: file_facts, ns, entry, package_name,
+        elapsed_ms: check_out.elapsed_ms + lint_out.elapsed_ms + smells_out.elapsed_ms + outline_out.elapsed_ms + deps_out.elapsed_ms
+    }
+}
+
+priv fn run_blood(args: Vec<str>, cwd: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    std.sys.in_dir(mut cmd, cwd)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn scan_source(file: str, text: str) -> Vec<Decl> fails { std.Malformed } {
+    let lines = std.text.lines(text)
+    let decls: Vec<Decl> = []
+    let n: u64 = 1u64
+    for line in lines {
+        let trimmed = line.trim()
+        let head = decl_head(trimmed)
+        if head.is_none() && is_decl_start(trimmed) { fail std.Malformed { at: n } }
+        let .Some((vis, kind, name)) = head else { n = n + 1u64; continue }
+        decls.push(Decl { name, file: file.clone(), line: n, visibility: vis, kind })
+        n = n + 1u64
+    }
+    decls
+}
+
+priv fn scan_call_edges(decls: Vec<Decl>, lines: Vec<str>) -> Vec<CallEdge> {
+    let names: Vec<str> = []
+    for d in decls {
+        if d.kind == "fn" { names.push(d.name.clone()) }
+    }
+    let edges: Vec<CallEdge> = []
+    let n: u64 = 1u64
+    let owner: str = ""
+    for line in lines {
+        let here = decl_at(decls, n)
+        let owner = if here.is_empty() { owner } else { here }
+        if !owner.is_empty() {
+            for callee in names {
+                if callee != owner && has_call(line, callee) {
+                    edges.push(CallEdge { caller: owner.clone(), callee: callee.clone(), line: n })
+                }
+            }
+        }
+        n = n + 1u64
+    }
+    edges
+}
+
+priv fn parse_lint_findings(text: str, count: u64) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if count == 0u64 { return out }
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("findings") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        let rule = cursor_str(item, "rule", "lint")
+        let message = cursor_str(item, "message", "lint finding")
+        let span = item.field("span") catch { std.json.Bad { .. } => std.json.Cursor.new([]) }
+        let file = cursor_str(span, "file", "?")
+        let line = cursor_u64(span, "line", 0u64)
+        let site = item.field("site") catch { std.json.Bad { .. } => std.json.Cursor.new([]) }
+        let file = if file == "?" { cursor_str(site, "file", "?") } else { file }
+        out.push(Finding { check: "lint", file, line, rule, message })
+        continue(c)
+    }
+}
+
+priv fn parse_smells(text: str) -> (u64, f64) {
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("smells") catch { std.json.Bad { .. } => return (0u64, 0.0) }
+    loop (c: std.json.Cursor = arr, max_cc: u64 = 0u64, depth_sum: f64 = 0.0, exprs_sum: u64 = 0u64) {
+        let .Some(item) = next_item(mut c) else {
+            let avg_depth = if exprs_sum > 0u64 { depth_sum / exprs_sum.to_f64() } else { 0.0 }
+            break (max_cc, avg_depth)
+        }
+        if cursor_str(item, "metric", "") == "wrapper_ratio" {
+            let modules = item.field("modules") catch { std.json.Bad { .. } => continue(c, max_cc, depth_sum, exprs_sum) }
+            let (cc, d, e) = smell_metrics(mut modules)
+            continue(c, std.num.max(max_cc, cc), depth_sum + d, exprs_sum + e)
+        }
+        continue(c, max_cc, depth_sum, exprs_sum)
+    }
+}
+
+priv fn parse_outline(text: str) -> Vec<Decl> {
+    let out: Vec<Decl> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("outline") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        out.push(Decl {
+            name: short_name(cursor_str(item, "name", "")),
+            file: cursor_str(item, "file", "?"),
+            line: 0u64,
+            visibility: cursor_str(item, "visibility", "priv"),
+            kind: cursor_str(item, "kind", "fn")
+        })
+        continue(c)
+    }
+}
+
+priv fn parse_cycles(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("cycles") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        out.push(item.as_str() catch { std.json.Bad { .. } => "dependency cycle" })
+        continue(c)
+    }
+}
+
+priv fn parse_package(text: str) -> (str, str, str) {
+    let name: str = ""
+    let entry: str = ""
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("name:") { name = unquote(trimmed[5..]) }
+        if trimmed.starts_with("entry:") { entry = unquote(trimmed[6..]) }
+    }
+    (name, entry_namespace(entry), entry)
+}
+
+priv fn decl_head(line: str) -> Option<(str, str, str)> {
+    let vis = if line.starts_with("pub ") { "pub" } else { "priv" }
+    let rest = if line.starts_with("pub ") { line[4..].clone() } else { line.clone() }
+    let kind = ""
+    if rest.starts_with("fn ") { kind = "fn" }
+    else if rest.starts_with("struct ") { kind = "struct" }
+    else if rest.starts_with("enum ") { kind = "enum" }
+    else if rest.starts_with("trait ") { kind = "trait" }
+    if kind.is_empty() { return .None }
+    let name = ident_of(rest[kind.len() + 1u64..].clone())
+    if name.is_empty() { .None } else { .Some((vis, kind, name)) }
+}
+
+priv fn is_decl_start(line: str) -> bool {
+    line.starts_with("pub fn ") || line.starts_with("fn ")
+        || line.starts_with("pub struct ") || line.starts_with("struct ")
+        || line.starts_with("pub enum ") || line.starts_with("enum ")
+        || line.starts_with("pub trait ") || line.starts_with("trait ")
+}
+
+priv fn decl_at(decls: Vec<Decl>, line: u64) -> str {
+    for d in decls { if d.line == line { return d.name.clone() } }
+    ""
+}
+
+priv fn has_call(line: str, callee: str) -> bool {
+    let at = line.find("$callee(") catch { NotFound { .. } => return false }
+    at == 0u64 || line.byte(at - 1u64) != 46u8
+}
+
+priv fn smell_metrics(mut modules: std.json.Cursor) -> (u64, f64, u64) {
+    let max_cc: u64 = 0u64
+    let depth_sum: f64 = 0.0
+    let exprs_sum: u64 = 0u64
+    loop (m: std.json.Cursor = modules, cc: u64 = max_cc, d: f64 = depth_sum, e: u64 = exprs_sum) {
+        let .Some(item) = next_item(mut m) else { break (cc, d, e) }
+        let next_cc = std.num.max(cc, cursor_u64(item, "max_cc", 0u64))
+        let next_d = d + cursor_f64(item, "depth", 0.0)
+        let next_e = e + cursor_u64(item, "exprs", 0u64)
+        continue(m, next_cc, next_d, next_e)
+    }
+}
+
+priv fn cursor_f64(c: std.json.Cursor, key: str, fallback: f64) -> f64 { c.f64_or(key, fallback) ?? fallback }
+priv fn cursor_u64(c: std.json.Cursor, key: str, fallback: u64) -> u64 { c.u64_or(key, fallback) ?? fallback }
+priv fn cursor_str(c: std.json.Cursor, key: str, fallback: str) -> str { c.str_or(key, fallback) ?? fallback.clone() }
+priv fn next_item(mut c: std.json.Cursor) -> Option<std.json.Cursor> { try { c.next_elem()? } catch { std.json.Bad { .. } => .None } }
+priv fn exit_code(status: std.sys.Exit) -> u8 { if status is .Code(c) { c } else { 255u8 } }
+priv fn first_line(text: str) -> str { text.lines().get(0u64) ?? "" }
+
+priv fn short_name(name: str) -> str {
+    loop (i: u64 = 0u64, dot: i64 = -1i64) {
+        if i >= name.len() {
+            let start = if dot >= 0i64 { dot.to_u64() + 1u64 } else { 0u64 }
+            break name[start..].clone()
+        }
+        if name.byte(i) == 46u8 { continue(i + 1u64, i.to_i64()) }
+        continue(i + 1u64, dot)
+    }
+}
+
+priv fn entry_namespace(entry: str) -> str {
+    loop (i: u64 = 0u64, dot: i64 = -1i64) {
+        if i >= entry.len() {
+            let end = if dot >= 0i64 { dot.to_u64() } else { 0u64 }
+            break entry[0..end].clone()
+        }
+        if entry.byte(i) == 46u8 { continue(i + 1u64, i.to_i64()) }
+        continue(i + 1u64, dot)
+    }
+}
+
+priv fn unquote(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2u64 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1u64].clone() } else { t.clone() }
+}
+
+priv fn ident_of(text: str) -> str {
+    loop (i: u64 = 0u64) {
+        if i >= text.len() { break text[0..text.floor_char_boundary(i)].clone() }
+        let b = text.byte(i)
+        if b == 40u8 || b == 123u8 || b == 60u8 || b == 32u8 || b == 58u8 || b == 9u8 {
+            break text[0..text.floor_char_boundary(i)].clone()
+        }
+        continue(i + 1u64)
+    }
+}

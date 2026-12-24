@@ -1,0 +1,84 @@
+namespace dialysis
+
+pub fn check_names() -> Vec<str> {
+    ["check", "lint", "stepdown", "module-size", "complexity", "cycles", "names"]
+}
+
+pub fn dispatch(name: str, facts: Facts) -> Vec<Finding> {
+    match name {
+        "check" => compile_findings(facts),
+        "lint" => lint_findings(facts),
+        "stepdown" => all_stepdown(facts),
+        "module-size" => all_module_size(facts),
+        "complexity" => complexity_findings(facts.max_cc, facts.avg_depth),
+        "cycles" => cycle_findings(facts.cycles),
+        "names" => stutter_findings(facts.outline, facts.ns, facts.entry, facts.package_name),
+        _ => []
+    }
+}
+
+priv fn compile_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.check_status != 0u8 {
+        out.push(Finding {
+            check: "check",
+            file: ".",
+            line: 0u64,
+            rule: "blood_check",
+            message: "blood check --all-errors failed: ${facts.check_detail}"
+        })
+    }
+    out
+}
+
+priv fn lint_findings(facts: Facts) -> Vec<Finding> {
+    let out = facts.lint_findings.clone()
+    if facts.lint_count > 0u64 && out.is_empty() {
+        out.push(Finding {
+            check: "lint",
+            file: ".",
+            line: 0u64,
+            rule: "lint_count",
+            message: "blood lint --json reported ${facts.lint_count} findings without details"
+        })
+    }
+    out
+}
+
+priv fn all_stepdown(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for f in facts.files {
+        for finding in stepdown_findings(f.edges, f.decls) {
+            out.push(finding.clone())
+        }
+    }
+    out
+}
+
+priv fn all_module_size(facts: Facts) -> Vec<Finding> {
+    let files: Vec<str> = []
+    let counts: Vec<u64> = []
+    let decls: Vec<Decl> = []
+    for f in facts.files {
+        files.push(f.file.clone())
+        counts.push(f.lines)
+        for d in f.decls {
+            decls.push(d.clone())
+        }
+    }
+    module_size_findings(files, counts, decls)
+}
+
+priv fn cycle_findings(cycles: Vec<str>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for c in cycles {
+        out.push(Finding {
+            check: "cycles",
+            file: ".",
+            line: 0u64,
+            rule: "dependency_cycle",
+            message: "dependency cycle: $c"
+        })
+    }
+    out
+}

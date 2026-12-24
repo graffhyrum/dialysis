@@ -1,0 +1,192 @@
+namespace dialysis
+
+pub struct Finding {
+    pub check: str,
+    pub file: str,
+    pub line: u64,
+    pub rule: str,
+    pub message: str
+}
+
+pub struct Decl {
+    pub name: str,
+    pub file: str,
+    pub line: u64,
+    pub visibility: str,
+    pub kind: str
+}
+
+pub struct CallEdge {
+    pub caller: str,
+    pub callee: str,
+    pub line: u64
+}
+
+pub struct Report {
+    pub mode: str,
+    pub findings: Vec<Finding>,
+    pub checks_run: u64
+}
+
+priv const MAX_EXPORTS_PER_FILE: u64 = 6
+priv const MAX_LINES_PER_FILE: u64 = 300
+priv const MAX_CC: u64 = 15
+priv const MAX_DEPTH: f64 = 4.0
+
+priv fn format_report(r: Report, elapsed_ms: u64) -> str {
+    let out = ""
+    for f in r.findings {
+        out.push(format_finding(f))
+    }
+    out.push("dialysis ${r.mode}: ${r.checks_run} checks, ${r.findings.len()} findings, ${elapsed_ms} ms\n")
+    out
+}
+
+priv fn format_finding(f: Finding) -> str {
+    "${f.file}:${f.line}:${f.check}:${f.rule}: ${f.message}\n"
+}
+
+priv fn stepdown_findings(edges: Vec<CallEdge>, decls: Vec<Decl>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for e in edges {
+        let caller_line = line_of(decls, e.caller)
+        let callee_line = line_of(decls, e.callee)
+        if caller_line > callee_line && callee_line > 0u64 {
+            out.push(Finding {
+                check: "stepdown",
+                file: file_of(decls, e.caller),
+                line: caller_line,
+                rule: "stepdown_order",
+                message: "${e.caller} (line ${caller_line}) calls ${e.callee} (line ${callee_line}) defined above it"
+            })
+        }
+    }
+    out
+}
+
+priv fn module_size_findings(files: Vec<str>, line_counts: Vec<u64>, decls: Vec<Decl>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for i in 0..files.len() {
+        let file = files[i].clone()
+        let lines = line_counts[i]
+        let exports: u64 = 0u64
+        for d in decls {
+            if d.file == file && d.visibility == "pub" {
+                exports = exports + 1u64
+            }
+        }
+        if exports > MAX_EXPORTS_PER_FILE {
+            out.push(Finding {
+                check: "module-size",
+                file: file.clone(),
+                line: 0u64,
+                rule: "export_ceiling",
+                message: "$file exports $exports declarations (limit $MAX_EXPORTS_PER_FILE)"
+            })
+        }
+        if lines > MAX_LINES_PER_FILE {
+            out.push(Finding {
+                check: "module-size",
+                file: file.clone(),
+                line: MAX_LINES_PER_FILE,
+                rule: "file_length",
+                message: "$file has $lines lines (limit $MAX_LINES_PER_FILE)"
+            })
+        }
+    }
+    out
+}
+
+priv fn complexity_findings(max_cc: u64, avg_depth: f64) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if max_cc > MAX_CC {
+        out.push(Finding {
+            check: "complexity",
+            file: ".",
+            line: 0u64,
+            rule: "max_cc",
+            message: "max_cc is $max_cc (limit $MAX_CC)"
+        })
+    }
+    if avg_depth > MAX_DEPTH {
+        out.push(Finding {
+            check: "complexity",
+            file: ".",
+            line: 0u64,
+            rule: "depth",
+            message: "average expression depth is $avg_depth (limit $MAX_DEPTH)"
+        })
+    }
+    out
+}
+
+priv fn stutter_findings(decls: Vec<Decl>, ns: str, entry: str, package_name: str) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if package_name != ns {
+        out.push(Finding {
+            check: "names",
+            file: "package.blood",
+            line: 1u64,
+            rule: "namespace_alignment",
+            message: "package $package_name does not match namespace $ns"
+        })
+    }
+    if !entry.starts_with("$ns.") {
+        out.push(Finding {
+            check: "names",
+            file: "package.blood",
+            line: 4u64,
+            rule: "entry_alignment",
+            message: "entry $entry is outside namespace $ns"
+        })
+    }
+    let prefix = "${ns}_"
+    for d in decls {
+        if d.visibility == "pub" && d.name.starts_with(prefix) {
+            out.push(Finding {
+                check: "names",
+                file: d.file.clone(),
+                line: d.line,
+                rule: "stutter",
+                message: "${d.name} stutters namespace $ns"
+            })
+        }
+    }
+    out
+}
+
+priv fn line_of(decls: Vec<Decl>, name: str) -> u64 {
+    for d in decls {
+        if d.name == name {
+            return d.line
+        }
+    }
+    0u64
+}
+
+priv fn file_of(decls: Vec<Decl>, name: str) -> str {
+    for d in decls {
+        if d.name == name {
+            return d.file.clone()
+        }
+    }
+    ""
+}
+
+test "format_finding includes location and rule" {
+    let f = Finding { check: "lint", file: "a.blood", line: 7u64, rule: "r", message: "m" }
+    assert format_finding(f) == "a.blood:7:lint:r: m\n"
+}
+
+test "complexity_findings passes within limits" {
+    assert complexity_findings(3u64, 1.0).is_empty()
+}
+
+test "stepdown_findings flags inverted order" {
+    let decls: Vec<Decl> = [
+        Decl { name: "caller", file: "a.blood", line: 10u64, visibility: "pub", kind: "fn" },
+        Decl { name: "callee", file: "a.blood", line: 2u64, visibility: "priv", kind: "fn" }
+    ]
+    let edges: Vec<CallEdge> = [CallEdge { caller: "caller", callee: "callee", line: 11u64 }]
+    assert stepdown_findings(edges, decls).len() == 1u64
+}
