@@ -1,0 +1,18 @@
+namespace cycle
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n = ping(4u64)
+    std.sys.Stdio.write_out("cycle: ${n}\n")?
+}
+
+priv fn pong(n: u64) -> u64 {
+    if n <= 0u64 { 0u64 } else { ping(n - 1u64) }
+}
+
+priv fn ping(n: u64) -> u64 {
+    if n <= 0u64 { 0u64 } else { pong(n - 1u64) }
+}
+
+test "mutual recursion terminates" {
+    assert ping(4u64) == 0u64
+}

@@ -1,0 +1,13 @@
+namespace stepdown_only
+
+priv fn double(x: u64) -> u64 {
+    x + x
+}
+
+pub fn main() -> u64 {
+    double(3u64)
+}
+
+test "double adds a number to itself" {
+    assert double(4u64) == 8u64
+}
