@@ -10,9 +10,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys
     }
     try {
         let files = if mode == "full" { blood_files(dir)? } else { changed_files(dir)? }
+        let (repair_findings, repaired) = apply_repair(dir, files)?
+        for file in repaired {
+            std.sys.Stdio.write_out(std.bytes.of_str("dialysis: repaired stepdown in $file\n"))?
+        }
         let facts = collect_facts(dir, files)?
         let names = check_names()
-        let findings: Vec<Finding> = []
+        let findings: Vec<Finding> = repair_findings
         for name in names {
             for f in dispatch(name, facts) {
                 findings.push(f.clone())

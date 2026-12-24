@@ -1,0 +1,81 @@
+namespace dialysis
+
+priv fn parse_lint_findings(text: str, count: u64, files: Vec<FileFacts>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if count == 0u64 { return out }
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("findings") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        let rule = cursor_str(item, "rule", "lint")
+        let message = cursor_str(item, "message", "lint finding")
+        let span = item.field("span") catch { std.json.Bad { .. } => std.json.Cursor.new([]) }
+        let file = cursor_str(span, "file", "?")
+        let line = cursor_u64(span, "line", 0u64)
+        let site = item.field("site") catch { std.json.Bad { .. } => std.json.Cursor.new([]) }
+        let file = if file == "?" { cursor_str(site, "file", "?") } else { file }
+        let line = if line == 0u64 { cursor_u64(site, "line", 0u64) } else { line }
+        let (file, line) = if file == "?" {
+            find_site(files, short_name(cursor_str(item, "def_name", "")))
+        } else { (file, line) }
+        out.push(Finding { check: "lint", file, line, rule, message })
+        continue(c)
+    }
+}
+
+priv fn parse_smells(text: str) -> (u64, f64) {
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("smells") catch { std.json.Bad { .. } => return (0u64, 0.0) }
+    loop (c: std.json.Cursor = arr, max_cc: u64 = 0u64, depth_sum: f64 = 0.0, exprs_sum: u64 = 0u64) {
+        let .Some(item) = next_item(mut c) else {
+            let avg_depth = if exprs_sum > 0u64 { depth_sum / exprs_sum.to_f64() } else { 0.0 }
+            break (max_cc, avg_depth)
+        }
+        if cursor_str(item, "metric", "") == "wrapper_ratio" {
+            let modules = item.field("modules") catch { std.json.Bad { .. } => continue(c, max_cc, depth_sum, exprs_sum) }
+            let (cc, d, e) = smell_metrics(mut modules)
+            continue(c, std.num.max(max_cc, cc), depth_sum + d, exprs_sum + e)
+        }
+        continue(c, max_cc, depth_sum, exprs_sum)
+    }
+}
+
+priv fn parse_outline(text: str) -> Vec<Decl> {
+    let out: Vec<Decl> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("outline") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        out.push(Decl {
+            name: short_name(cursor_str(item, "name", "")),
+            file: cursor_str(item, "file", "?"),
+            line: 0u64,
+            visibility: cursor_str(item, "visibility", "priv"),
+            kind: cursor_str(item, "kind", "fn")
+        })
+        continue(c)
+    }
+}
+
+priv fn parse_cycles(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("cycles") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        out.push(item.as_str() catch { std.json.Bad { .. } => "dependency cycle" })
+        continue(c)
+    }
+}
+
+priv fn parse_package(text: str) -> (str, str, str) {
+    let name: str = ""
+    let entry: str = ""
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("name:") { name = unquote(trimmed[5..]) }
+        if trimmed.starts_with("entry:") { entry = unquote(trimmed[6..]) }
+    }
+    (name, entry_namespace(entry), entry)
+}
+
