@@ -15,14 +15,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys
             std.sys.Stdio.write_out(std.bytes.of_str("dialysis: repaired stepdown in $file\n"))?
         }
         let facts = collect_facts(dir, files)?
-        let names = check_names()
+        let (checked, checks_run) = evaluate(facts)
         let findings: Vec<Finding> = repair_findings
-        for name in names {
-            for f in dispatch(name, facts) {
-                findings.push(f.clone())
-            }
+        for f in checked {
+            findings.push(f.clone())
         }
-        let report = Report { mode: mode.clone(), findings, checks_run: names.len() }
+        let report = Report { mode: mode.clone(), findings, checks_run }
         std.sys.Stdio.write_out(format_report(report, facts.elapsed_ms))?
         if report.findings.is_empty() { 0u8 } else { 1u8 }
     } catch {
@@ -72,4 +70,22 @@ priv fn append_changed(mut out: Vec<str>, diff: str) {
             out.push(file.clone())
         }
     }
+}
+
+priv fn format_report(r: Report, elapsed_ms: u64) -> str {
+    let out = ""
+    for f in r.findings {
+        out.push(format_finding(f))
+    }
+    out.push("dialysis ${r.mode}: ${r.checks_run} checks, ${r.findings.len()} findings, ${elapsed_ms} ms\n")
+    out
+}
+
+priv fn format_finding(f: Finding) -> str {
+    "${f.file}:${f.line}:${f.check}:${f.rule}: ${f.message}\n"
+}
+
+test "format_finding includes location and rule" {
+    let f = Finding { check: "lint", file: "a.blood", line: 7u64, rule: "r", message: "m" }
+    assert format_finding(f) == "a.blood:7:lint:r: m\n"
 }

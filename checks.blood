@@ -1,18 +1,35 @@
 namespace dialysis
 
-pub fn check_names() -> Vec<str> {
+priv const MAX_EXPORTS_PER_FILE: u64 = 6
+priv const MAX_LINES_PER_FILE: u64 = 300
+priv const MAX_CC: u64 = 15
+priv const MAX_DEPTH: f64 = 4.0
+
+pub fn evaluate(facts: Facts) -> (Vec<Finding>, u64) {
+    let names = check_names()
+    let checks_run = names.len()
+    let findings: Vec<Finding> = []
+    for name in names {
+        for f in run_check(name, facts) {
+            findings.push(f.clone())
+        }
+    }
+    (findings, checks_run)
+}
+
+priv fn check_names() -> Vec<str> {
     ["check", "lint", "stepdown", "module-size", "complexity", "cycles", "names"]
 }
 
-pub fn dispatch(name: str, facts: Facts) -> Vec<Finding> {
+priv fn run_check(name: str, facts: Facts) -> Vec<Finding> {
     match name {
         "check" => compile_findings(facts),
         "lint" => lint_findings(facts),
         "stepdown" => all_stepdown(facts),
-        "module-size" => all_module_size(facts),
-        "complexity" => complexity_findings(facts.max_cc, facts.avg_depth),
+        "module-size" => module_size_findings(facts.files),
+        "complexity" => complexity_findings(facts),
         "cycles" => cycle_findings(facts.cycles),
-        "names" => stutter_findings(facts.outline, facts.ns, facts.entry, facts.package_name),
+        "names" => stutter_findings(facts.outline, facts),
         _ => []
     }
 }
@@ -55,20 +72,6 @@ priv fn all_stepdown(facts: Facts) -> Vec<Finding> {
     out
 }
 
-priv fn all_module_size(facts: Facts) -> Vec<Finding> {
-    let files: Vec<str> = []
-    let counts: Vec<u64> = []
-    let decls: Vec<Decl> = []
-    for f in facts.files {
-        files.push(f.file.clone())
-        counts.push(f.lines)
-        for d in f.decls {
-            decls.push(d.clone())
-        }
-    }
-    module_size_findings(files, counts, decls)
-}
-
 priv fn cycle_findings(cycles: Vec<str>) -> Vec<Finding> {
     let out: Vec<Finding> = []
     for c in cycles {
@@ -81,4 +84,113 @@ priv fn cycle_findings(cycles: Vec<str>) -> Vec<Finding> {
         })
     }
     out
+}
+
+priv fn module_size_findings(files: Vec<FileFacts>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for f in files {
+        let file = f.file.clone()
+        let lines = f.lines
+        let exports: u64 = 0u64
+        for d in f.decls {
+            if d.visibility == "pub" {
+                exports = exports + 1u64
+            }
+        }
+        if exports > MAX_EXPORTS_PER_FILE {
+            out.push(Finding {
+                check: "module-size",
+                file: file.clone(),
+                line: 0u64,
+                rule: "export_ceiling",
+                message: "$file exports $exports declarations (limit $MAX_EXPORTS_PER_FILE)"
+            })
+        }
+        if lines > MAX_LINES_PER_FILE {
+            out.push(Finding {
+                check: "module-size",
+                file: file.clone(),
+                line: MAX_LINES_PER_FILE,
+                rule: "file_length",
+                message: "$file has $lines lines (limit $MAX_LINES_PER_FILE)"
+            })
+        }
+    }
+    out
+}
+
+priv fn complexity_findings(facts: Facts) -> Vec<Finding> {
+    let max_cc = facts.max_cc
+    let avg_depth = facts.avg_depth
+    let out: Vec<Finding> = []
+    if max_cc > MAX_CC {
+        out.push(Finding {
+            check: "complexity",
+            file: ".",
+            line: 0u64,
+            rule: "max_cc",
+            message: "max_cc is $max_cc (limit $MAX_CC)"
+        })
+    }
+    if avg_depth > MAX_DEPTH {
+        out.push(Finding {
+            check: "complexity",
+            file: ".",
+            line: 0u64,
+            rule: "depth",
+            message: "average expression depth is $avg_depth (limit $MAX_DEPTH)"
+        })
+    }
+    out
+}
+
+priv fn stutter_findings(outline: Vec<Decl>, facts: Facts) -> Vec<Finding> {
+    let ns = facts.ns
+    let entry = facts.entry
+    let package_name = facts.package_name
+    let out: Vec<Finding> = []
+    if package_name != ns {
+        out.push(Finding {
+            check: "names",
+            file: "package.blood",
+            line: 1u64,
+            rule: "namespace_alignment",
+            message: "package $package_name does not match namespace $ns"
+        })
+    }
+    if !entry.starts_with("$ns.") {
+        out.push(Finding {
+            check: "names",
+            file: "package.blood",
+            line: 4u64,
+            rule: "entry_alignment",
+            message: "entry $entry is outside namespace $ns"
+        })
+    }
+    let prefix = "${ns}_"
+    for d in outline {
+        if d.visibility == "pub" && d.name.starts_with(prefix) {
+            out.push(Finding {
+                check: "names",
+                file: d.file.clone(),
+                line: d.line,
+                rule: "stutter",
+                message: "${d.name} stutters namespace $ns"
+            })
+        }
+    }
+    out
+}
+
+
+test "complexity_findings passes within limits" {
+    let facts = Facts {
+        check_status: 0u8, check_detail: "",
+        lint_count: 0u64, lint_findings: [],
+        max_cc: 3u64, avg_depth: 1.0,
+        cycles: [], outline: [], files: [],
+        ns: "dialysis", entry: "dialysis.main", package_name: "dialysis",
+        elapsed_ms: 0u64
+    }
+    assert complexity_findings(facts).is_empty()
 }
