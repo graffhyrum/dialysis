@@ -32,9 +32,17 @@ Each Blood project declares a dependency-direction table over namespaces and pac
 Why: `caps` and `grants` are security boundaries, not dependency-direction rules (research #1, capability matrix). `pub`/`priv` and `needs`/`provide` give Blood-native ways to express boundaries.
 
 ### D6: SOLID
-Enforce the mechanical parts: single responsibility through file length and public-surface ceilings, dependency inversion through consumer-owned ports and `needs`, and absence of cycles. Keep Liskov substitution and interface segregation as human review until a concrete mechanical signal exists.
+Statically enforce the structural encoding of all five SOLID principles. Keep human review for semantic contract correctness and responsibility intent.
 
-Why: Blood has no SOLID lint rules. Translating OO rules verbatim would produce false confidence.
+| Principle | Static signal in Blood | Check |
+| --- | --- | --- |
+| Single responsibility | One role per file and module, at most 6 exports, at most 300 lines, bounded fan-out | `module-size`, `names`, `blood map --smells --json` |
+| Open/closed | Extension happens by adding a declaration to one registry or `impl` block; closed variant sets are matched exhaustively | registry convention, exhaustive `match`, no `wildcard_enum_match` |
+| Liskov substitution | Layer ops may narrow or omit a service op's `fails` row, never widen it (`blood check`); trait signature conformance; explicit contracts on substitutable free functions | `blood check`, trait signature comparison, contract presence |
+| Interface segregation | Small traits and services, bounded `needs` sets, every `needs` used, ports owned by consumers | `unused_needs` lint, trait op ceiling, `needs` breadth ceiling, port directory convention |
+| Dependency inversion | Consumers declare `needs`; roots alone `provide`; no upward calls across the declared direction table | `service_wiring`, `missing_provider`, `provider_cycle`, `blood map --deps --json`, direction table |
+
+Why: Blood has no named SOLID lint rules, but its effect system gives static variance and wiring signals, and strict architecture and naming conventions turn the remaining four principles into checkable structure. What stays in review is whether a contract states the right behavior and whether a cohesive-looking module really has one reason to change. No static rule proves those two semantic properties.
 
 ### D7: Deep Modules
 Gate on `blood map --smells --json` with initial thresholds: `shallow == []`, `wrapper_ratio` at most 0.3, `one_caller_wrappers == []`, and `zero_prod_callers == []` except declared entry points and tests. Add a public-surface count of at most 6 exported items per module and a file-length ceiling of 300 lines. No per-file disable comments.
