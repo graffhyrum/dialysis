@@ -1,0 +1,109 @@
+namespace bench
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Fs } {
+    let args = std.os.args()
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: bench record <label> [reps] | compare <a> <b>")
+        return 2u8
+    }
+    let mode = args[0]
+    try {
+        if mode == "record" {
+            let label = args[1]
+            let reps = if args.len() > 2u64 { parse_or(args[2], 3u64) } else { 3u64 }
+            let root = "/home/graff/projects/dialysis"
+            let snap = capture(root, label, reps)?
+            let path = write_snapshot(root, snap)?
+            print_summary(snap, path)
+            0u8
+        } else if mode == "compare" {
+            if args.len() < 3u64 {
+                std.sys.Stdio.eprintln("usage: bench compare <label-a> <label-b>")
+                return 2u8
+            }
+            compare("/home/graff/projects/dialysis", args[1], args[2])?
+        } else {
+            std.sys.Stdio.eprintln("usage: bench record <label> [reps] | compare <a> <b>")
+            2u8
+        }
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("bench: I/O or tool error: ${kind} $path")
+            2u8
+        }
+        std.Malformed { at } => {
+            std.sys.Stdio.eprintln("bench: malformed source at byte $at")
+            2u8
+        }
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("bench: bad snapshot JSON")
+            2u8
+        }
+    }
+}
+
+priv fn compare(root: str, a_label: str, b_label: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let a = load_snapshot(root, a_label)?
+    let b = load_snapshot(root, b_label)?
+    std.sys.Stdio.eprintln("Comparison: ${a.label} -> ${b.label}")
+    draw("avg LoC / root file", a.stats.avg_x100, b.stats.avg_x100, 100u64)
+    draw("avg LoC / source file", a.stats.src_avg_x100, b.stats.src_avg_x100, 100u64)
+    draw("median LoC / source file", a.stats.src_median_x100, b.stats.src_median_x100, 100u64)
+    draw("total LoC / root", a.stats.total, b.stats.total, 1u64)
+    draw("max LoC / root file", a.stats.max, b.stats.max, 1u64)
+    draw("exported symbols", a.stats.exports, b.stats.exports, 1u64)
+    draw("cross-module refs", a.stats.cross_refs, b.stats.cross_refs, 1u64)
+    draw("binary bytes", a.binary_bytes, b.binary_bytes, 1u64)
+    draw("check (median s)", a.check.median_ns, b.check.median_ns, 1000000000u64)
+    draw("test (median s)", a.test_step.median_ns, b.test_step.median_ns, 1000000000u64)
+    draw("lint (median s)", a.lint.median_ns, b.lint.median_ns, 1000000000u64)
+    draw("build (median s)", a.build.median_ns, b.build.median_ns, 1000000000u64)
+    draw("run_full (median s)", a.run_full.median_ns, b.run_full.median_ns, 1000000000u64)
+    draw("dialysis_full (median s)", a.dialysis_full.median_ns, b.dialysis_full.median_ns, 1000000000u64)
+    draw("demo (median s)", a.demo.median_ns, b.demo.median_ns, 1000000000u64)
+    draw("full findings", a.full_findings, b.full_findings, 1u64)
+    std.sys.Stdio.eprintln("test before/after: ${a.test_passed} passed / ${b.test_passed} passed")
+    std.sys.Stdio.eprintln("lint count before/after: ${a.lint_count} / ${b.lint_count}")
+    std.sys.Stdio.eprintln("deterministic before/after: ${show_bool(a.full_deterministic)} / ${show_bool(b.full_deterministic)}")
+    0u8
+}
+
+priv fn draw(name: str, before: u64, after: u64, scale: u64) needs { std.sys.Stdio } {
+    let delta = if after >= before { after - before } else { before - after }
+    let pct_x10 = if before > 0u64 { (delta * 1000u64 + before / 2u64) / before } else { 0u64 }
+    let sign = if after >= before { "+" } else { "-" }
+    let verdict = if delta == 0u64 { "" } else if after < before { "BETTER" } else { "WORSE" }
+    std.sys.Stdio.eprintln("  $name: ${fmt(before, scale)} -> ${fmt(after, scale)}  ${sign}${fmt(pct_x10, 100u64)}% $verdict")
+}
+
+priv fn fmt(v: u64, scale: u64) -> str {
+    if scale == 1u64 { return "$v" }
+    let whole = v / scale
+    let frac = v % scale
+    if scale == 100u64 { "${whole}.${pad2(frac)}" }
+    else if scale == 1000000000u64 { "${whole}.${pad2(frac / 10000000u64)}" }
+    else { "${whole}.${pad2(frac / 10000000u64)}" }
+}
+
+priv fn pad2(v: u64) -> str { if v < 10u64 { "0$v" } else { "$v" } }
+
+priv fn show_bool(b: bool) -> str { if b { "true" } else { "false" } }
+
+priv fn load_snapshot(root: str, label: str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let path = std.path.join(std.path.join(root, ".benchmarks"), "${label}.json")
+    let text = std.sys.Fs.read_text(path)?
+    std.json.decode<Snapshot>(text)?
+}
+
+priv fn print_summary(s: Snapshot, path: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Recorded ${s.label} -> $path")
+    std.sys.Stdio.eprintln("  avg LoC/root: ${fmt(s.stats.avg_x100, 100u64)} (files=${s.stats.files}, total=${s.stats.total}, max=${s.stats.max})")
+    std.sys.Stdio.eprintln("  avg/median LoC/source: ${fmt(s.stats.src_avg_x100, 100u64)} / ${fmt(s.stats.src_median_x100, 100u64)}")
+    std.sys.Stdio.eprintln("  exports=${s.stats.exports}, functions=${s.stats.fns}, cross-refs=${s.stats.cross_refs}, binary=${s.binary_bytes} B")
+    std.sys.Stdio.eprintln("  check=${fmt(s.check.median_ns, 1000000000u64)}s test=${fmt(s.test_step.median_ns, 1000000000u64)}s lint=${fmt(s.lint.median_ns, 1000000000u64)}s build=${fmt(s.build.median_ns, 1000000000u64)}s")
+    std.sys.Stdio.eprintln("  run_full=${fmt(s.run_full.median_ns, 1000000000u64)}s dialysis_full=${fmt(s.dialysis_full.median_ns, 1000000000u64)}s demo=${fmt(s.demo.median_ns, 1000000000u64)}s")
+    std.sys.Stdio.eprintln("  test: ${s.test_passed} passed, lint: ${s.lint_count}, full findings: ${s.full_findings}, deterministic: ${show_bool(s.full_deterministic)}")
+    std.sys.Stdio.eprintln("  exits: check=${s.check.exit} test=${s.test_step.exit} lint=${s.lint.exit} full=${s.run_full.exit} demo=${s.demo.exit}")
+}
+
+priv fn parse_or(text: str, fallback: u64) -> u64 { std.num.parse_u64(text) ?? fallback }

@@ -1,0 +1,113 @@
+namespace bench
+
+priv struct TimedRun {
+    pub ns: u64,
+    pub output: std.sys.Output,
+}
+
+pub fn capture(root: str, label: str, reps: u64) -> Snapshot needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all("/tmp/opencode")?
+    let (check, _) = time_step(root, "/home/graff/.blood/bin/blood", ["check"], reps)?
+    let (test_stat, test_out) = time_step(root, "/home/graff/.blood/bin/blood", ["test"], reps)?
+    let (lint, lint_out) = time_step(root, "/home/graff/.blood/bin/blood", ["lint", "--json"], reps)?
+    let (build, _) = time_step(root, "/home/graff/.blood/bin/blood", ["build"], reps)?
+    let (run_full, full_out) = time_step(root, "/home/graff/.blood/bin/blood", ["run", "--", "full", "."], reps)?
+    let (dialysis_full, _) = time_step(root, "./dialysis", ["full", "."], reps)?
+    let (demo, _) = time_step(root, "./demo/demo.sh", [], 2u64)?
+    let again = run_timed(root, "./dialysis", ["full", "."])?
+    let again_exit = if again.output.status is .Code(c) { c } else { 255u8 }
+    let stats = analyze(root)?
+    let binary_bytes = std.sys.Fs.read(std.path.join(root, "dialysis"))?.len()
+    let lines = std.text.lines(full_out.stdout)
+    let findings = if lines.is_empty() { 0u64 } else { lines.len() - 1u64 }
+    let test_text = if test_out.stdout.is_empty() { test_out.stderr.clone() } else { test_out.stdout.clone() }
+    let lint_cursor = std.json.Cursor.new(std.bytes.of_str(lint_out.stdout))
+    Snapshot {
+        label: label.clone(),
+        reps,
+        stats,
+        binary_bytes,
+        check, test_step: test_stat, lint, build, run_full, dialysis_full, demo,
+        test_passed: parse_after(test_text, "passed="),
+        lint_count: lint_cursor.u64_or("count", 0u64) ?? 0u64,
+        full_findings: findings,
+        full_deterministic: again_exit == run_full.exit && normalize_ms(full_out.stdout) == normalize_ms(again.output.stdout)
+    }
+}
+
+pub fn write_snapshot(root: str, snap: Snapshot) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(root, ".benchmarks")
+    std.sys.Fs.make_dir_all(dir)?
+    let path = std.path.join(dir, "${snap.label}.json")
+    let text = std.json.encode(snap)
+    text.push("\n")
+    std.sys.write_text(path, text)?
+    "${dir}/${snap.label}.json"
+}
+
+priv fn time_step(root: str, program: str, args: Vec<str>, reps: u64) -> (StepTiming, std.sys.Output) needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let first = run_timed(root, program, args)?
+    let samples: Vec<u64> = [first.ns]
+    let last = loop (i: u64 = 1u64, cur: TimedRun = first) {
+        if i >= reps { break cur }
+        let next = run_timed(root, program, args)?
+        samples.push(next.ns)
+        continue(i + 1u64, next)
+    }
+    (finish_timing(mut samples, last), last.output)
+}
+
+priv fn finish_timing(mut samples: Vec<u64>, last: TimedRun) -> StepTiming {
+    samples.push(last.ns)
+    samples.sort()
+    let status = if last.output.status is .Code(c) { c } else { 255u8 }
+    StepTiming { median_ns: samples[samples.len() / 2u64], min_ns: samples[0u64], exit: status }
+}
+
+priv fn run_timed(root: str, program: str, args: Vec<str>) -> TimedRun needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let t = std.time.Timer.start()
+    let output = std.sys.Process.run_status(build_command(root, program, args))?
+    TimedRun { ns: t.elapsed_ns(), output }
+}
+
+priv fn build_command(root: str, program: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false PATH=/home/graff/.blood/bin:/home/graff/.blood/toolchains/v0.0.22:/home/graff/.local/bin:/usr/local/bin:/usr/bin:/bin exec \"$@\"")
+    std.sys.arg(mut cmd, "sh")
+    std.sys.arg(mut cmd, program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, root)
+    cmd
+}
+
+priv fn parse_after(text: str, token: str) -> u64 {
+    let at = text.find(token) catch { NotFound { .. } => return 0u64 }
+    let rest = text[at + token.len()..].clone()
+    let digits = ""
+    for ch in rest.chars() {
+        if ch >= 48u32 && ch <= 57u32 { std.text.push_scalar(mut digits, ch) }
+        else if !digits.is_empty() { break }
+    }
+    std.num.parse_u64(digits) ?? 0u64
+}
+
+priv fn normalize_ms(text: str) -> str {
+    let parts = text.split(" ms")
+    let out = ""
+    loop (i: u64 = 0u64) {
+        if i >= parts.len() { break out }
+        let piece = if i + 1u64 < parts.len() { "${strip_trailing_digits(parts[i])}N ms" } else { parts[i].clone() }
+        out.push(piece)
+        continue(i + 1u64)
+    }
+}
+
+priv fn strip_trailing_digits(text: str) -> str {
+    loop (i: u64 = text.len()) {
+        if i == 0u64 { break "" }
+        let b = text.byte(i - 1u64)
+        if b < 48u8 || b > 57u8 { break text[0..i].clone() }
+        continue(i - 1u64)
+    }
+}

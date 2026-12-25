@@ -1,0 +1,33 @@
+namespace bench
+
+test "has_word matches whole identifiers only" {
+    assert has_word("adjust(root: str) -> Stats", "root")
+    assert has_word("analyze(root)", "analyze")
+    assert !has_word("adjust(root)", "just")
+    assert !has_word("analyze(root)", "analyz")
+    assert has_word("a.analyze(b)", "analyze")
+    assert !has_word("analyze(root)", "analyze_me")
+}
+
+test "decl_head reads visibility, kind, and name" {
+    let first = decl_head("pub fn capture(root: str) -> Snapshot {")
+    let second = decl_head("priv struct TimedRun {")
+    assert first.is_some() && second.is_some()
+    let .Some((vis, kind, name)) = first else { return }
+    assert vis == "pub"
+    assert kind == "fn"
+    assert name == "capture"
+    let .Some((vis2, kind2, name2)) = second else { return }
+    assert vis2 == "priv"
+    assert kind2 == "struct"
+    assert name2 == "TimedRun"
+}
+
+test "parse_after extracts first integer after token" {
+    assert parse_after("ok listed=0 picked=8 passed=8 failed=0 cached=8", "passed=") == 8u64
+    assert parse_after("no token", "passed=") == 0u64
+}
+
+test "normalize_ms hides timing jitter" {
+    assert normalize_ms("dialysis full: 7 checks, 0 findings, 3270 ms\n") == normalize_ms("dialysis full: 7 checks, 0 findings, 3102 ms\n")
+}

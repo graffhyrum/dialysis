@@ -1,0 +1,42 @@
+namespace bench
+
+@derive(std.Json, Copy)
+pub struct StepTiming {
+    pub median_ns: u64,
+    pub min_ns: u64,
+    pub exit: u8,
+}
+
+@derive(std.Json)
+pub struct Stats {
+    pub files: u64,
+    pub total: u64,
+    pub max: u64,
+    pub avg_x100: u64,
+    pub src_files: u64,
+    pub src_total: u64,
+    pub src_avg_x100: u64,
+    pub src_median_x100: u64,
+    pub exports: u64,
+    pub fns: u64,
+    pub cross_refs: u64,
+}
+
+@derive(std.Json)
+pub struct Snapshot {
+    pub label: str,
+    pub reps: u64,
+    pub stats: Stats,
+    pub binary_bytes: u64,
+    pub check: StepTiming,
+    pub test_step: StepTiming,
+    pub lint: StepTiming,
+    pub build: StepTiming,
+    pub run_full: StepTiming,
+    pub dialysis_full: StepTiming,
+    pub demo: StepTiming,
+    pub test_passed: u64,
+    pub lint_count: u64,
+    pub full_findings: u64,
+    pub full_deterministic: bool,
+}
