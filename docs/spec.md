@@ -59,10 +59,22 @@ Gate cyclomatic complexity `max_cc <= 15` and nesting `depth <= 4` from `blood m
 
 Why: 15 is the recorded Cognitive Complexity ceiling; Blood's `cc` and `depth` are the closest native measures. No coverage source exists for a CRAP score, so complexity is measured directly. Keeping benchmarks out of the commit gate protects gate speed.
 
-### D10: Tests and coverage surrogate
-Run `blood test --all-reaching` plus `--guard=underflow` and sanitizer modes (`--asan`, `--tsan`, `--ubsan`) in full mode. Rely on `assertless_test`, `conditional_assert`, and `sleep_in_test` lints for test quality. Use `blood show --callers` reachability as the coverage surrogate. Keep mutation testing ad hoc through `pkg/verify`, outside the standard gate.
+### D10: Tests, coverage, and CRAP scores
+Run `blood test --all-reaching` plus `--guard=underflow` and sanitizer modes (`--asan`, `--tsan`, `--ubsan`) in full mode. Rely on `assertless_test`, `conditional_assert`, and `sleep_in_test` lints for test quality. Keep mutation testing ad hoc through `pkg/verify`, outside the standard gate.
 
-Why: Blood has no coverage report or threshold flag (capability matrix). Recorded policy already moved mutation testing out of the standard vet gate.
+Blood 0.0.22 has no `--coverage` report flag. Its `compiler/eval/coverage.blood` holds an opt-in 64 KiB hashed basic-block edge map used only to steer `blood test --fuzz`, with no report serializer and no source spans. However `blood --json test --trace <TEST>` emits `observation.history[]` with `symbol`, `kind` (`Step`, `Call`, `Return`, `Branch { to_bb }`), and `span: null`. That gives measured function-level execution coverage today.
+
+Add coverage and CRAP in three steps.
+
+1. Collector adapter. List tests with `blood --json test --list`, then run `blood --json test --trace <TEST>` once per test with `BLOOD_NO_VERDICT_CACHE=1` to force fresh execution. Parse `history[]` into `Coverage { file, def, steps, branch_hits }`, filtering to project symbols and joining to `Block` start and end lines. Reject a missing or stale report.
+2. Coverage check. Fail when production definitions exercised by tests fall below the coverage floor, and fail when the trace report is absent.
+3. CRAP check. Join `blood map --outline --json` `cc` per definition with def coverage and score `CRAP(def) = cc × (1 − coverage)^2`. Exclude tests, `std`, and derived symbols. Fail above the agreed threshold. Verify the formula against `crap4ts` before coding, because the recorded TypeScript notes only paraphrase it.
+
+Order the coverage collection before scoring, matching the TypeScript `after: ["test:coverage"]` data dependency so CRAP never reads a missing or previous run's report.
+
+Long-term upgrade. Add `--coverage=lcov` to Blood so normal test runs enable basic-block coverage, map hashed edge slots back to source line spans, and emit LCOV. Dialysis can then read LCOV without changing its CRAP scorer.
+
+Why: Blood's normal `blood --json test` exposes only aggregate `steps`, `edges`, and `milestones` counters, not source coverage. The VM trace is real measured execution coverage, while caller reachability from `blood show --callers` stays a static surrogate and is not valid input for CRAP.
 
 ### D11: Runner contract
 `dialysis` has one registry of checks with declared dependencies, full and commit modes, dependency-aware parallelism, fail-fast on errors, recursion and preflight protection, and `file:line:rule: message` output with progress and elapsed time. Process invocation uses `std.sys.Process.run_status` and `std.json.Cursor` to read `blood` CLI JSON. Source facts come from a fail-closed Blood line scanner joined to `blood map --outline --json` on `file:line`; `graph.DiGraph` supplies ordering and cycles.
