@@ -8,12 +8,12 @@
 
 ![version](https://img.shields.io/badge/version-0.1.0-e11d48)
 ![language](https://img.shields.io/badge/written%20in-Blood-7c3aed)
-![checks](https://img.shields.io/badge/checks-7-0ea5e9)
+![checks](https://img.shields.io/badge/checks-9-0ea5e9)
 ![policy](https://img.shields.io/badge/exemptions-0-brightgreen)
 
 </div>
 
-**A Blood-native quality-gate CLI: checks seven rules, auto-repairs Stepdown order, and fails on any finding — zero baselines, zero exemptions.**
+**A Blood-native quality-gate CLI: checks nine rules, auto-repairs Stepdown order, scores native coverage and CRAP, and fails on any finding — zero baselines, zero exemptions.**
 
 <div align="center">
 <h3>Quick Install</h3>
@@ -41,18 +41,20 @@ blood build
 | **Strict lint verdict**  | Requires `count == 0` in `blood lint --json`, not exit code 0 (advice-only findings exit 0)                                                 | A single advice finding fails the gate                                                    |
 | **Full/commit parity**   | Both modes call the same registry; `commit` narrows checks to files changed since `HEAD` plus staged files                                  | `./dialysis commit .` on a modified `.blood` file reports that file's findings            |
 | **Deep-module ceilings** | Enforces 6 public declarations and 300 lines per file, `max_cc <= 15`, and average expression depth `<= 4.0`                                | A file with 9 `pub` declarations reports `main.blood:0:module-size:export_ceiling: ...`   |
-| **Actionable output**    | Every finding carries file, line, check, rule, and message, plus a summary with elapsed time                                                | `dialysis full: 7 checks, 0 findings, 42 ms`                                              |
+| **Native coverage + CRAP** | Runs `blood-cov` once per gate, enforces an 80% line floor and `CRAP = cc × (1 − coverage)^2 <= 10`                                   | A 12-branch function with 0 coverage reports `risky has CRAP 12.0`                       |
+| **Actionable output**    | Every finding carries file, line, check, rule, and message, plus a summary with elapsed time                                                | `dialysis full: 9 checks, 0 findings, 6074 ms`                                            |
 | **Zero exemptions**      | `blood-lint.json` allows nothing; no baselines or per-file disable comments                                                                 | `{"allow":[],"affine":[],"lexicon":true}`                                                 |
 
 ## Quick Example
 
 ```bash
 blood build                       # compile ./dialysis
-./dialysis full .                 # gate this project (7 checks)
+./dialysis full .                 # gate this project (9 checks)
 ./dialysis full demo/clean        # gate a clean sample package
 ./dialysis commit .               # gate files changed in this git repo
 ./dialysis full demo/violating    # exit 1: repair notice + findings
-./demo/demo.sh                    # run the 6-scenario proof suite
+./dialysis full demo/crap         # exit 1: native CRAP finding
+./demo/demo.sh                    # run the 7-scenario proof suite
 blood check && blood test         # verify dialysis' own source
 ```
 
@@ -60,7 +62,7 @@ Findings use a fixed format, followed by one summary line:
 
 ```text
 <file>:<line>:<check>:<rule>: <message>
-dialysis <mode>: <checks_run> checks, <findings> findings, <elapsed_ms> ms
+dialysis <mode>: 9 checks, <findings> findings, <elapsed_ms> ms
 ```
 
 `demo/DEMO.md` records the full observed output of `./demo/demo.sh`.
@@ -68,9 +70,9 @@ dialysis <mode>: <checks_run> checks, <findings> findings, <elapsed_ms> ms
 ## Design Philosophy
 
 1. **Zero tolerance, no baselines.** `blood-lint.json` is `{"allow": [], "affine": [], "lexicon": true}`, and the lint check compares `count == 0` in `blood lint --json`. Advice-only findings cannot hide behind exit code 0. See [spec D2](docs/spec.md).
-2. **One registry, two scopes.** `full` checks the whole project; `commit` checks changed files. Both dispatch the same seven checks, so verdicts agree on shared files. See [spec D3](docs/spec.md).
+2. **One registry, two scopes.** `full` checks the whole project; `commit` checks changed files. Both dispatch the same nine checks, so verdicts agree on shared files. See [spec D3](docs/spec.md).
 3. **Repair fails closed.** Stepdown repair only moves whole blocks and only writes when `blood check --all-errors` passes on the result; otherwise it restores the exact original bytes and reports `stepdown:repair_failed`. Call cycles are reported, never reordered. See [demo/DEMO.md](demo/DEMO.md).
-4. **Facts over file paths in checks.** Source facts come from a Blood line scanner joined to `blood map --outline --json` plus `check`, `lint`, `map --smells`, and `map --deps` JSON; checks operate on parsed facts rather than process handles. See [spec D11](docs/spec.md).
+4. **Facts over file paths in checks.** Source facts come from a Blood line scanner joined to `blood map --outline --json`, `check`, `lint`, `map --smells`, `map --deps`, and one fresh native LCOV trace from `blood-cov`; checks operate on parsed facts rather than process handles. See [spec D11](docs/spec.md).
 5. **Self-hosting keeps the rules honest.** `dialysis` is written in Blood and its contributor gate runs `blood check`, `blood test`, `blood lint --json` with `count == 0`, `blood run -- full .`, and the demo suite. See [AGENTS.md](AGENTS.md) and [spec D12](docs/spec.md).
 
 ## How dialysis Compares
@@ -80,11 +82,12 @@ dialysis <mode>: <checks_run> checks, <findings> findings, <elapsed_ms> ms
 | Written in Blood                        | Yes                            | Yes (toolchain)                       | No               | No                                   |
 | Full + commit-diff modes                | One registry, both modes       | Manual file arguments                 | Custom per repo  | Separate tooling                     |
 | Stepdown order + safe auto-repair       | Yes                            | No                                    | Custom scripts   | ESLint-style rules, no Blood support |
-| Module-size, complexity, cycles, naming | Seven checks on Blood CLI JSON | `map` reports metrics only            | Custom glue      | Different language ecosystem         |
+| Module-size, complexity, cycles, naming | Nine checks on Blood CLI JSON + LCOV | `map` reports metrics only           | Custom glue      | Different language ecosystem         |
 | Strict `count == 0` lint verdict        | Yes                            | Requires manual JSON inspection       | Custom glue      | Configurable severity tiers          |
 | Structural metrics from `map --smells`  | Ceilings enforced              | Reported only                         | Custom parsing   | N/A                                  |
+| Native coverage and CRAP scores         | `blood-cov` LCOV, 80% floor, CRAP <= 10 | No coverage report flag          | Custom glue      | `crap4ts` from LCOV                   |
 
-The [capability matrix](docs/capability-matrix.md) documents each Blood capability and verified gap behind these choices. The [spec](docs/spec.md) also lists the policy items deliberately deferred to v2 (dependency-direction tables, SOLID LSP/ISP checks, sanitizers and `--all-reaching` inside the gate runner, coverage surrogate).
+The [capability matrix](docs/capability-matrix.md) documents each Blood capability and verified gap behind these choices. The [spec](docs/spec.md) also lists the policy items deliberately deferred to v2 (dependency-direction tables, consumer-owned `needs` checks, `--all-reaching` and sanitizers inside the gate runner, `@budget` enforcement).
 
 ## Installation
 
@@ -125,7 +128,7 @@ blood build && ./dialysis full .
 
 ## Quick Start
 
-1. **Install Blood** so `blood check`, `blood lint`, `blood map`, and `blood build` are on `PATH`.
+1. **Install Blood** so `blood check`, `blood lint`, `blood map`, and `blood build` are on `PATH`, and install [`blood-cov`](https://github.com/jah2488/blood-cov) on `PATH` for native coverage and CRAP checks.
 2. **Clone and build:**
    ```bash
    git clone https://github.com/graffhyrum/dialysis.git
@@ -136,7 +139,7 @@ blood build && ./dialysis full .
    ```bash
    ./dialysis full .
    ```
-   Expect `dialysis full: 7 checks, 0 findings, <ms> ms`.
+   Expect `dialysis full: 9 checks, 0 findings, <ms> ms`.
 4. **Prove all modes and fixtures:**
    ```bash
    ./demo/demo.sh
@@ -157,9 +160,9 @@ blood build && ./dialysis full .
 
 | Command                 | Behavior                                                                                                                                           | Exit codes                                           |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `dialysis full [DIR]`   | Runs Stepdown repair, then all seven checks over every `.blood` file in the root of `DIR` (default `.`)                                            | `0` no findings; `1` findings; `2` I/O or tool error |
-| `dialysis commit [DIR]` | Runs Stepdown repair, then all seven checks over files from `git diff --name-only HEAD` and `git diff --name-only --cached` in `DIR` (default `.`) | `0` no findings; `1` findings; `2` I/O or tool error |
-| `./demo/demo.sh`        | Builds `./dialysis` and runs clean, violating, stepdown-only, cycle, and commit scenarios against temporary copies                                 | `0` all pass; `1` failure                            |
+| `dialysis full [DIR]`   | Runs Stepdown repair, then all nine checks over every `.blood` file in the root of `DIR` (default `.`)                                            | `0` no findings; `1` findings; `2` I/O or tool error |
+| `dialysis commit [DIR]` | Runs Stepdown repair, then all nine checks over files from `git diff --name-only HEAD` and `git diff --name-only --cached` in `DIR` (default `.`) | `0` no findings; `1` findings; `2` I/O or tool error |
+| `./demo/demo.sh`        | Builds `./dialysis` and runs clean, violating, stepdown-only, cycle, crap, and commit scenarios against temporary copies                          | `0` all pass; `1` failure                            |
 
 Any other first argument prints `usage: dialysis [full|commit] [DIR]` and returns `2`.
 
@@ -174,6 +177,8 @@ Any other first argument prints `usage: dialysis [full|commit] [DIR]` and return
 | `complexity`  | `max_cc <= 15`, average expression depth `<= 4.0` from `blood map --smells --json`                    | [model.blood](model.blood)                               |
 | `cycles`      | No dependency cycles in `blood map --deps --json`                                                     | [checks.blood](checks.blood)                             |
 | `names`       | `package.blood` name matches namespace, entry lives in that namespace, no `pub` name stutters `<ns>_` | [model.blood](model.blood)                               |
+| `coverage`    | Fresh `blood-cov` LCOV trace with `LH / LF >= 0.80`; fails closed when the trace is absent or empty   | [coverage.blood](coverage.blood), [facts.blood](facts.blood) |
+| `crap`        | `CRAP = cc × (1 − coverage)^2 <= 10` for production definitions from `map --outline` + LCOV           | [coverage.blood](coverage.blood), [checks.blood](checks.blood) |
 
 ## Configuration
 
@@ -204,9 +209,11 @@ flowchart TD
     C --> D["Fact collection"]
     D --> E["blood CLI JSON: check, lint, map --smells, map --outline, map --deps"]
     D --> F["Fail-closed Blood source scanner + package.blood"]
+    D --> J["blood-cov --lcov --json test, fresh trace"]
     E --> G["Facts"]
     F --> G
-    G --> H["Pure checks via one registry: check, lint, stepdown, module-size, complexity, cycles, names"]
+    J --> G
+    G --> H["Pure checks via one registry: check, lint, stepdown, module-size, complexity, cycles, names, coverage, crap"]
     H --> I["Reporter: file:line:check:rule: message + summary"]
 ```
 
@@ -236,11 +243,11 @@ blood run -- full .
 ## Limitations
 
 - **Repair writes to disk.** Both `full` and `commit` run Stepdown repair before checks; a successful repair modifies `.blood` files in place. Only failed or unsafe repairs leave bytes untouched.
-- **Partial spec rollout.** The seven implemented checks are the first pass of [docs/spec.md](docs/spec.md); dependency-direction tables, LSP/ISP checks, `--all-reaching`/sanitizer execution, coverage surrogate, and `bench`/`profile` comparisons are not wired into the runner yet.
+- **Partial spec rollout.** The nine implemented checks are the first pass of [docs/spec.md](docs/spec.md); dependency-direction tables, consumer-owned `needs` checks, `--all-reaching`/sanitizer execution, `@budget` enforcement, and `bench`/`profile` comparisons are not wired into the runner yet.
 - **No exemption or threshold config.** There are no baselines, allowlists, per-file disables, or CLI flags for the structural ceilings; edit `blood-lint.json` or `model.blood` to change policy.
 - **Line scanner, not compiler spans.** Source order and call edges come from a fail-closed line scanner joined to `blood map --outline --json`, because Blood does not yet expose declaration spans. A compiler query returning source-ordered declarations is the preferred upstream fix.
 - **Full mode is non-recursive.** `full` lists `.blood` files in the root of the target directory; `commit` can include nested paths reported by `git diff`.
-- **Requires the `blood` CLI.** `check`, `lint`, and `map` are invoked as subprocesses; there is no packaged installer or standalone binary distribution.
+- **Requires `blood` and `blood-cov`.** `check`, `lint`, `map`, and `blood-cov` are invoked as subprocesses; there is no packaged installer or standalone binary distribution. `blood-cov` measures native execution only, so VM-only tests, `--fuzz`, and `--replay` are outside its trace.
 - **No license file** is present in this repository yet.
 
 ## FAQ
@@ -255,7 +262,7 @@ Stepdown repair orders declarations once. The second run finds nothing to move, 
 Repair moves whole blocks without editing lines inside them, verifies the result with `blood check --all-errors`, and restores the exact original bytes if that check fails or if a call cycle prevents a safe order.
 
 **What is the difference between `full` and `commit` modes?**
-`full` scans every `.blood` file in the target directory; `commit` scans only files from the unstaged and staged git diff. Both call the same seven-check registry.
+`full` scans every `.blood` file in the target directory; `commit` scans only files from the unstaged and staged git diff. Both call the same nine-check registry.
 
 **Does `commit` mode run `blood check` on just the changed files?**
 No. `blood check --all-errors` and `blood map` run at the project level; the `commit` scope narrows the file-based source checks (Stepdown, module size), as specified in [spec D3](docs/spec.md).
