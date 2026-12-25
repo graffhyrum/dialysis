@@ -16,3 +16,9 @@ priv fn add(a: u64, b: u64) -> u64 {
 test "double adds a number to itself" {
     assert double(4u64) == 8u64
 }
+
+test "main writes double of three" {
+    provide { std.sys.Host } {
+        main()?
+    }
+}

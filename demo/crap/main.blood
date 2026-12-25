@@ -1,0 +1,25 @@
+namespace crap
+
+pub fn main() -> u64 {
+    let n = 4u64
+    n + 1u64
+}
+
+pub fn risky(n: u64) -> u64 {
+    if n == 1u64 { return 1u64 }
+    if n == 2u64 { return 2u64 }
+    if n == 3u64 { return 3u64 }
+    if n == 4u64 { return 4u64 }
+    if n == 5u64 { return 5u64 }
+    if n == 6u64 { return 6u64 }
+    if n == 7u64 { return 7u64 }
+    if n == 8u64 { return 8u64 }
+    if n == 9u64 { return 9u64 }
+    if n == 10u64 { return 10u64 }
+    if n == 11u64 { return 11u64 }
+    n
+}
+
+test "main returns five" {
+    assert main() == 5u64
+}

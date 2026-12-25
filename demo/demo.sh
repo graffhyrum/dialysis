@@ -2,6 +2,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PATH="$HOME/.local/bin:$PATH"
 if ! command -v blood >/dev/null 2>&1; then
     export PATH="$HOME/.blood/toolchains/v0.0.22:$PATH"
 fi
@@ -33,7 +34,7 @@ cp -R "$ROOT/demo/clean" "$TMP/clean"
 ok=1
 detail=""
 if (cd "$ROOT" && ./dialysis full "$TMP/clean" >"$OUT" 2>&1); then
-    if ! grep -q "7 checks, 0 findings" "$OUT" || grep -q "repaired stepdown" "$OUT"; then
+    if ! grep -q "9 checks, 0 findings" "$OUT" || grep -q "repaired stepdown" "$OUT"; then
         ok=0; detail="unexpected output"
     fi
 else
@@ -72,7 +73,7 @@ ok=1
 detail=""
 if (cd "$ROOT" && ./dialysis full "$TMP/stepdown-only" >"$OUT" 2>&1); then
     if ! grep -q "dialysis: repaired stepdown in main.blood" "$OUT" \
-        || ! grep -q "7 checks, 0 findings" "$OUT" \
+        || ! grep -q "9 checks, 0 findings" "$OUT" \
         || cmp -s "$ROOT/demo/stepdown-only/main.blood" "$TMP/stepdown-only/main.blood"; then
         ok=0; detail="unexpected first-run output or file unchanged"
     fi
@@ -108,6 +109,36 @@ else
     fi
 fi
 report "$ok" "cycle: full copy exits 1 with stepdown:repair_failed and unchanged file bytes" "$detail"
+
+cp -R "$ROOT/demo/crap" "$TMP/crap"
+ok=1
+detail=""
+if (cd "$TMP/crap" && blood check >/dev/null 2>&1 && blood lint --json >"$OUT" 2>&1); then
+    if ! grep -q '"count":0' "$OUT"; then
+        ok=0; detail="expected clean lint count"
+    fi
+else
+    ok=0; detail="expected clean blood check and lint"
+fi
+if [ "$ok" -eq 1 ]; then
+    if (cd "$ROOT" && ./dialysis full "$TMP/crap" >"$OUT" 2>&1); then
+        ok=0; detail="expected exit 1, got 0"
+    else
+        status=$?
+        if [ "$status" -ne 1 ]; then
+            ok=0; detail="expected exit 1, got $status"
+        elif ! grep -q ":crap:" "$OUT" || grep -q ":stepdown:" "$OUT" || grep -q ":complexity:" "$OUT"; then
+            ok=0; detail="missing :crap: finding or unexpected source finding"
+        elif [ -e "$TMP/crap/.blood/dialysis-cov.lcov" ]; then
+            if grep -q "$ROOT/demo/crap" "$TMP/crap/.blood/dialysis-cov.lcov"; then
+                ok=0; detail="LCOV leaked from repo fixture instead of temp copy"
+            fi
+        else
+            ok=0; detail="missing temp copy LCOV report"
+        fi
+    fi
+fi
+report "$ok" "crap: clean blood check/lint, full copy exits 1 with :crap: finding from temp-local LCOV" "$detail"
 
 cp -R "$ROOT/demo/violating" "$TMP/commit"
 (

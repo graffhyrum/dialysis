@@ -8,3 +8,4 @@
 *.obj
 /dialysis
 /.benchmarks/
+/.blood-cov/

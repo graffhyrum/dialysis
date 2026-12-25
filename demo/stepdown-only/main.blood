@@ -11,3 +11,7 @@ pub fn main() -> u64 {
 test "double adds a number to itself" {
     assert double(4u64) == 8u64
 }
+
+test "main doubles three" {
+    assert main() == 6u64
+}
