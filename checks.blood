@@ -4,6 +4,8 @@ priv const MAX_EXPORTS_PER_FILE: u64 = 6
 priv const MAX_LINES_PER_FILE: u64 = 300
 priv const MAX_CC: u64 = 15
 priv const MAX_DEPTH: f64 = 4.0
+priv const COVERAGE_FLOOR: f64 = 0.80
+priv const CRAP_LIMIT: f64 = 10.0
 
 pub fn evaluate(facts: Facts) -> (Vec<Finding>, u64) {
     let names = check_names()
@@ -18,7 +20,7 @@ pub fn evaluate(facts: Facts) -> (Vec<Finding>, u64) {
 }
 
 priv fn check_names() -> Vec<str> {
-    ["check", "lint", "stepdown", "module-size", "complexity", "cycles", "names"]
+    ["check", "lint", "stepdown", "module-size", "complexity", "cycles", "names", "coverage", "crap"]
 }
 
 priv fn run_check(name: str, facts: Facts) -> Vec<Finding> {
@@ -30,6 +32,8 @@ priv fn run_check(name: str, facts: Facts) -> Vec<Finding> {
         "complexity" => complexity_findings(facts),
         "cycles" => cycle_findings(facts.cycles),
         "names" => stutter_findings(facts.outline, facts),
+        "coverage" => coverage_findings(facts),
+        "crap" => crap_findings(facts),
         _ => []
     }
 }
@@ -183,14 +187,49 @@ priv fn stutter_findings(outline: Vec<Decl>, facts: Facts) -> Vec<Finding> {
 }
 
 
-test "complexity_findings passes within limits" {
-    let facts = Facts {
-        check_status: 0u8, check_detail: "",
-        lint_count: 0u64, lint_findings: [],
-        max_cc: 3u64, avg_depth: 1.0,
-        cycles: [], outline: [], files: [],
-        ns: "dialysis", entry: "dialysis.main", package_name: "dialysis",
-        elapsed_ms: 0u64
+priv fn coverage_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.trace.status != 0u8 {
+        out.push(Finding {
+            check: "coverage", file: ".", line: 0u64, rule: "coverage_trace",
+            message: "native coverage trace unavailable: ${facts.trace.error}"
+        })
+        return out
     }
-    assert complexity_findings(facts).is_empty()
+    if facts.trace.lf == 0u64 {
+        out.push(Finding {
+            check: "coverage", file: ".", line: 0u64, rule: "coverage_trace",
+            message: "LCOV trace contains no line records"
+        })
+        return out
+    }
+    let ratio = facts.trace.lh.to_f64() / facts.trace.lf.to_f64()
+    if ratio < COVERAGE_FLOOR {
+        out.push(Finding {
+            check: "coverage", file: ".", line: 0u64, rule: "line_coverage",
+            message: "native line coverage is ${ratio} (floor ${COVERAGE_FLOOR})"
+        })
+    }
+    out
 }
+
+priv fn crap_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.trace.status != 0u8 {
+        out.push(Finding {
+            check: "crap", file: ".", line: 0u64, rule: "coverage_trace",
+            message: "cannot score CRAP without a native coverage trace: ${facts.trace.error}"
+        })
+        return out
+    }
+    for s in facts.scores {
+        if s.crap > CRAP_LIMIT {
+            out.push(Finding {
+                check: "crap", file: s.file.clone(), line: s.line, rule: "crap",
+                message: "${s.name} has CRAP ${s.crap} (cc ${s.cc}, coverage ${s.coverage}, limit ${CRAP_LIMIT})"
+            })
+        }
+    }
+    out
+}
+

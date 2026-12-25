@@ -1,0 +1,74 @@
+namespace dialysis
+
+test "is_decl_start recognizes every declaration form" {
+    assert is_decl_start("test \"it\" {")
+    assert is_decl_start("pub fn f() -> u64 { 1u64 }")
+    assert is_decl_start("priv fn f() -> u64 { 1u64 }")
+    assert is_decl_start("fn f() -> u64 { 1u64 }")
+    assert is_decl_start("pub struct S { x: u64 }")
+    assert is_decl_start("priv struct S { x: u64 }")
+    assert is_decl_start("struct S { x: u64 }")
+    assert is_decl_start("pub enum E { .A }")
+    assert is_decl_start("priv enum E { .A }")
+    assert is_decl_start("enum E { .A }")
+    assert is_decl_start("pub trait T {}")
+    assert is_decl_start("priv trait T {}")
+    assert is_decl_start("trait T {}")
+    assert !is_decl_start("let x = 1u64")
+}
+
+test "decl_head and scan_source classify declarations" {
+    let head = decl_head("pub fn greet(n: u64) -> u64 { n }")
+    assert head.is_some()
+    let .Some((vis, kind, name)) = head else { return }
+    assert vis == "pub"
+    assert kind == "fn"
+    assert name == "greet"
+    let th = decl_head("test \"works\" { assert true }")
+    assert th.is_some()
+    let .Some((tvis, tkind, tname)) = th else { return }
+    assert tvis == "priv"
+    assert tkind == "test"
+    assert tname == "test:works"
+    assert decl_head("let x = 1u64").is_none()
+    let decls = scan_source("a.blood", "namespace demo\n\npub fn alpha() { beta() }\npriv fn beta() {}\n")?
+    assert decls.len() == 2u64
+    assert decls[0u64].line == 3u64
+    assert decls[1u64].name == "beta"
+}
+
+test "scan_call_edges finds local calls and ignores dotted names" {
+    let decls: Vec<Decl> = [
+        Decl { name: "caller", file: "a.blood", line: 2u64, visibility: "pub", kind: "fn" },
+        Decl { name: "callee", file: "a.blood", line: 4u64, visibility: "priv", kind: "fn" }
+    ]
+    let lines = std.text.lines("pub fn caller() { callee(); std.num.parse_u64(\"1\") }\npriv fn callee() {}\n")
+    let edges = scan_call_edges(decls, lines)
+    assert edges.len() == 1u64
+    assert edges[0u64].caller == "caller"
+    assert edges[0u64].callee == "callee"
+    assert has_call("x = callee()", "callee")
+    assert !has_call("x = obj.callee()", "callee")
+    assert line_of(decls, "caller") == 2u64
+    assert line_of(decls, "missing") == 0u64
+    assert file_of(decls, "callee") == "a.blood"
+    assert decl_at(decls, 4u64) == "callee"
+    assert ident_of("greet(n: u64) -> u64 {") == "greet"
+}
+
+test "apply_repair fixes inverted order and reports cycle failure" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("dialysis-repair")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let p = dir.path()
+        let pkg = "Package {\n    name: \"demo\"\n    version: \"0.1.0\"\n    entry: \"demo.main\"\n}\n"
+        let src = "namespace demo\n\npriv fn callee() -> u64 { 1u64 }\n\npub fn main() -> u64 { callee() }\n"
+        std.sys.write_text(std.path.join(p, "package.blood"), pkg)?
+        std.sys.write_text(std.path.join(p, "blood-lint.json"), "{\"allow\":[],\"affine\":[],\"lexicon\":true}")?
+        std.sys.write_text(std.path.join(p, "main.blood"), src)?
+        let (findings, repaired) = apply_repair(p, ["main.blood"])?
+        assert findings.is_empty()
+        assert repaired.len() == 1u64
+        assert verify_order(p)? == 0u8
+    }
+}

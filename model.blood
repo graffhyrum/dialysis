@@ -25,5 +25,6 @@ pub struct CallEdge {
 pub struct Report {
     pub mode: str,
     pub findings: Vec<Finding>,
-    pub checks_run: u64
+    pub checks_run: u64,
+    pub elapsed_ms: u64
 }

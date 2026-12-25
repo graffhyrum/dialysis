@@ -1,0 +1,100 @@
+namespace dialysis
+
+priv fn clean_facts() -> Facts {
+    Facts {
+        check_status: 0u8, check_detail: "",
+        lint_count: 0u64, lint_findings: [],
+        max_cc: 3u64, avg_depth: 1.0,
+        cycles: [], outline: [], files: [],
+        ns: "dialysis", entry: "dialysis.main", package_name: "dialysis",
+        trace: LcovTrace { functions: [], lf: 10u64, lh: 10u64, status: 0u8, error: "", elapsed_ms: 0u64 },
+        scores: [], elapsed_ms: 0u64
+    }
+}
+
+test "evaluate dispatches all nine checks" {
+    let (findings, checks_run) = evaluate(clean_facts())
+    assert checks_run == 9u64
+    assert findings.is_empty()
+}
+
+test "complexity_findings passes within limits and flags high cc and depth" {
+    assert complexity_findings(clean_facts()).is_empty()
+    let bad_cc = Facts { max_cc: 16u64, ..clean_facts() }
+    assert complexity_findings(bad_cc).len() == 1u64
+    let bad_depth = Facts { avg_depth: 5.0, ..clean_facts() }
+    assert complexity_findings(bad_depth).len() == 1u64
+}
+
+test "compile_findings and lint_findings surface tool failures" {
+    let bad_check = Facts { check_status: 1u8, check_detail: "type error", ..clean_facts() }
+    let found = compile_findings(bad_check)
+    assert found.len() == 1u64
+    assert found[0u64].rule == "blood_check"
+    let bad_lint = Facts { lint_count: 2u64, ..clean_facts() }
+    let found = lint_findings(bad_lint)
+    assert found.len() == 1u64
+    assert found[0u64].rule == "lint_count"
+    let detailed = Finding { check: "lint", file: "a.blood", line: 3u64, rule: "r", message: "m" }
+    let bad_lint = Facts { lint_count: 1u64, lint_findings: [detailed], ..clean_facts() }
+    assert lint_findings(bad_lint).len() == 1u64
+}
+
+test "module_size_findings flags export and length ceilings" {
+    let decls: Vec<Decl> = []
+    for i in 0..7 {
+        decls.push(Decl { name: "pub_$i", file: "big.blood", line: i, visibility: "pub", kind: "fn" })
+    }
+    let file = FileFacts { file: "big.blood", lines: 301u64, decls, edges: [] }
+    let found = module_size_findings([file])
+    assert found.len() == 2u64
+    assert found[0u64].rule == "export_ceiling"
+    assert found[1u64].rule == "file_length"
+}
+
+test "cycle_findings and all_stepdown report violations" {
+    assert cycle_findings(["a -> b"]).len() == 1u64
+    let decls: Vec<Decl> = [
+        Decl { name: "caller", file: "a.blood", line: 10u64, visibility: "priv", kind: "fn" },
+        Decl { name: "callee", file: "a.blood", line: 2u64, visibility: "priv", kind: "fn" }
+    ]
+    let edges: Vec<CallEdge> = [CallEdge { caller: "caller", callee: "callee", line: 11u64 }]
+    let file = FileFacts { file: "a.blood", lines: 12u64, decls, edges }
+    let found = all_stepdown(Facts { files: [file], ..clean_facts() })
+    assert found.len() == 1u64
+    assert found[0u64].rule == "stepdown_order"
+}
+
+test "stutter_findings flags package and entry alignment" {
+    let facts = Facts { ns: "dialysis", entry: "other.main", package_name: "wrong", ..clean_facts() }
+    let found = stutter_findings([], facts)
+    assert found.len() == 2u64
+    assert found[0u64].rule == "namespace_alignment"
+    assert found[1u64].rule == "entry_alignment"
+    let decl = Decl { name: "dialysis_helper", file: "a.blood", line: 4u64, visibility: "pub", kind: "fn" }
+    let found = stutter_findings([decl], clean_facts())
+    assert found.len() == 1u64
+    assert found[0u64].rule == "stutter"
+}
+
+test "coverage_findings fails on bad trace and below floor" {
+    let missing = Facts { trace: LcovTrace { functions: [], lf: 0u64, lh: 0u64, status: 2u8, error: "no trace", elapsed_ms: 0u64 }, ..clean_facts() }
+    assert coverage_findings(missing)[0u64].rule == "coverage_trace"
+    let empty = Facts { trace: LcovTrace { functions: [], lf: 0u64, lh: 0u64, status: 0u8, error: "", elapsed_ms: 0u64 }, ..clean_facts() }
+    assert coverage_findings(empty)[0u64].rule == "coverage_trace"
+    let low = Facts { trace: LcovTrace { functions: [], lf: 10u64, lh: 7u64, status: 0u8, error: "", elapsed_ms: 0u64 }, ..clean_facts() }
+    assert coverage_findings(low)[0u64].rule == "line_coverage"
+    assert coverage_findings(clean_facts()).is_empty()
+}
+
+test "crap_findings fails above limit and fails closed on bad trace" {
+    let high = DefScore { file: "a.blood", name: "risky", line: 7u64, cc: 13u64, coverage: 0.0, crap: 13.0 }
+    let found = crap_findings(Facts { scores: [high], ..clean_facts() })
+    assert found.len() == 1u64
+    assert found[0u64].check == "crap"
+    assert found[0u64].line == 7u64
+    let edge = DefScore { file: "a.blood", name: "edge", line: 3u64, cc: 10u64, coverage: 0.0, crap: 10.0 }
+    assert crap_findings(Facts { scores: [edge], ..clean_facts() }).is_empty()
+    let missing = Facts { trace: LcovTrace { functions: [], lf: 0u64, lh: 0u64, status: 2u8, error: "no trace", elapsed_ms: 0u64 }, ..clean_facts() }
+    assert crap_findings(missing)[0u64].rule == "coverage_trace"
+}

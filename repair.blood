@@ -292,3 +292,4 @@ test "stepdown_findings flags inverted order" {
     let edges: Vec<CallEdge> = [CallEdge { caller: "caller", callee: "callee", line: 11u64 }]
     assert stepdown_findings(edges, decls).len() == 1u64
 }
+

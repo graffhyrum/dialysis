@@ -7,6 +7,12 @@ pub struct FileFacts {
     pub edges: Vec<CallEdge>
 }
 
+pub struct DefCc {
+    pub file: str,
+    pub name: str,
+    pub cc: u64
+}
+
 pub struct Facts {
     pub check_status: u8,
     pub check_detail: str,
@@ -20,10 +26,30 @@ pub struct Facts {
     pub ns: str,
     pub entry: str,
     pub package_name: str,
+    pub trace: LcovTrace,
+    pub scores: Vec<DefScore>,
     pub elapsed_ms: u64
 }
 
 pub fn collect_facts(cwd: str, files: Vec<str>) -> Facts needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    collect_facts_with(cwd, files, true)?
+}
+
+pub fn collect_facts_with(cwd: str, files: Vec<str>, measure: bool) -> Facts needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let facts = collect_base_facts(cwd, files)?
+    if !measure {
+        facts.trace = failed_trace("native coverage collection disabled", 0u64)
+        return facts
+    }
+    let (trace, defs) = collect_coverage(cwd)?
+    let scores = score_defs(trace.functions, defs)
+    facts.elapsed_ms = facts.elapsed_ms + trace.elapsed_ms
+    facts.trace = trace
+    facts.scores = scores
+    facts
+}
+
+pub fn collect_base_facts(cwd: str, files: Vec<str>) -> Facts needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let check_out = run_blood(["check", "--all-errors"], cwd)?
     let lint_out = run_blood(["lint", "--json"], cwd)?
     let smells_out = run_blood(["map", "--smells", "--json"], cwd)?
@@ -51,8 +77,43 @@ pub fn collect_facts(cwd: str, files: Vec<str>) -> Facts needs { std.sys.Process
         check_status: exit_code(check_out.status), check_detail: detail,
         lint_count, lint_findings, max_cc, avg_depth, cycles, outline,
         files: file_facts, ns, entry, package_name,
+        trace: LcovTrace { functions: [], lf: 0u64, lh: 0u64, status: 0u8, error: "", elapsed_ms: 0u64 },
+        scores: [],
         elapsed_ms: check_out.elapsed_ms + lint_out.elapsed_ms + smells_out.elapsed_ms + outline_out.elapsed_ms + deps_out.elapsed_ms
     }
+}
+
+priv fn collect_coverage(cwd: str) -> (LcovTrace, Vec<DefCc>) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let outline_out = run_blood(["map", "--outline", "--json"], cwd)?
+    let abs_cwd = std.path.resolve(cwd)?
+    let cov_dir = std.path.join(abs_cwd, ".blood")
+    let report = std.path.join(cov_dir, "dialysis-cov.lcov")
+    std.sys.Fs.make_dir_all(cov_dir)?
+    std.sys.write_text(report, "")?
+    let cmd = std.sys.command("blood-cov")
+    std.sys.in_dir(mut cmd, abs_cwd)
+    std.sys.arg(mut cmd, "--lcov")
+    std.sys.arg(mut cmd, report)
+    std.sys.arg(mut cmd, "--json")
+    std.sys.arg(mut cmd, "test")
+    let out = std.sys.Process.run_status(cmd)?
+    let text = try {
+        std.sys.Fs.read_text(report)?
+    } catch {
+        std.sys.IoError { .. } => return (failed_trace("cannot read LCOV report", out.elapsed_ms), []),
+        std.Malformed { .. } => return (failed_trace("LCOV report is not valid text", out.elapsed_ms), [])
+    }
+    let trace = parse_lcov(text, abs_cwd)
+    let defs = parse_def_cc(outline_out.stdout)
+    let code = exit_code(out.status)
+    let trace = if code != 0u8 || trace.lf == 0u64 {
+        failed_trace("blood-cov exited with status $code or produced an empty LCOV report", out.elapsed_ms + outline_out.elapsed_ms)
+    } else { LcovTrace { functions: trace.functions, lf: trace.lf, lh: trace.lh, status: 0u8, error: "", elapsed_ms: out.elapsed_ms + outline_out.elapsed_ms } }
+    (trace, defs)
+}
+
+priv fn failed_trace(error: str, elapsed_ms: u64) -> LcovTrace {
+    LcovTrace { functions: [], lf: 0u64, lh: 0u64, status: 2u8, error: error.clone(), elapsed_ms }
 }
 
 priv fn run_blood(args: Vec<str>, cwd: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
@@ -115,6 +176,23 @@ priv fn parse_outline(text: str) -> Vec<Decl> {
             visibility: cursor_str(item, "visibility", "priv"),
             kind: cursor_str(item, "kind", "fn")
         })
+        continue(c)
+    }
+}
+
+priv fn parse_def_cc(text: str) -> Vec<DefCc> {
+    let out: Vec<DefCc> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("outline") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        if cursor_str(item, "kind", "") == "fn" {
+            out.push(DefCc {
+                file: cursor_str(item, "file", ""),
+                name: short_name(cursor_str(item, "name", "")),
+                cc: cursor_u64(item, "cc", 0u64)
+            })
+        }
         continue(c)
     }
 }
@@ -196,3 +274,4 @@ priv fn unquote(s: str) -> str {
     let t = s.trim()
     if t.len() >= 2u64 && t.starts_with("\"") && t.ends_with("\"") { t[1..t.len() - 1u64].clone() } else { t.clone() }
 }
+

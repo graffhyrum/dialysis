@@ -1,0 +1,75 @@
+namespace dialysis
+
+test "collect_base_facts reads a clean Blood package" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("dialysis-facts")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let p = dir.path()
+        std.sys.write_text(std.path.join(p, "package.blood"), "Package {\n    name: \"fixture\"\n    version: \"0.1.0\"\n    entry: \"fixture.main\"\n}\n")?
+        std.sys.write_text(std.path.join(p, "blood-lint.json"), "{\"allow\":[],\"affine\":[],\"lexicon\":true}\n")?
+        std.sys.write_text(std.path.join(p, "main.blood"), "namespace fixture\n\npub fn main() -> u64 { helper() }\npriv fn helper() -> u64 { 7u64 }\n\ntest \"helper returns seven\" { assert helper() == 7u64 }\n")?
+        let facts = collect_base_facts(p, ["main.blood"])?
+        assert facts.check_status == 0u8
+        assert facts.lint_count == 0u64
+        assert facts.package_name == "fixture"
+        assert facts.ns == "fixture"
+        assert facts.entry == "fixture.main"
+        assert facts.outline.len() > 0u64
+        assert facts.files.len() == 1u64
+        assert facts.max_cc <= 15u64
+    }
+}
+
+test "collect_base_facts reports check and lint failures" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("dialysis-facts-bad")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let p = dir.path()
+        std.sys.write_text(std.path.join(p, "package.blood"), "Package {\n    name: \"fixture\"\n    version: \"0.1.0\"\n    entry: \"fixture.main\"\n}\n")?
+        std.sys.write_text(std.path.join(p, "blood-lint.json"), "{\"allow\":[],\"affine\":[],\"lexicon\":true}\n")?
+        std.sys.write_text(std.path.join(p, "main.blood"), "namespace fixture\n\npub fn main() -> u64 { 1u64 }\n\ntest \"no assertion\" { let _ = main() }\n")?
+        let facts = collect_base_facts(p, ["main.blood"])?
+        assert facts.lint_count > 0u64
+        assert facts.lint_findings.len() > 0u64
+    }
+}
+
+test "parse_lint_findings joins spans and falls back to declaration sites" {
+    let text = "{\"count\":2,\"findings\":[{\"rule\":\"r1\",\"message\":\"m1\",\"span\":{\"file\":\"a.blood\",\"line\":4}},{\"rule\":\"r2\",\"message\":\"m2\",\"site\":{\"file\":\"a.blood\",\"line\":9}}]}"
+    let found = parse_lint_findings(text, 2u64, [])
+    assert found.len() == 2u64
+    assert found[0u64].file == "a.blood"
+    assert found[0u64].line == 4u64
+    assert found[1u64].rule == "r2"
+    assert find_site([FileFacts { file: "a.blood", lines: 10u64, decls: [Decl { name: "callee", file: "a.blood", line: 5u64, visibility: "priv", kind: "fn" }], edges: [] }], "callee") == ("a.blood", 5u64)
+}
+
+test "parse_smells parse_def_cc and smell_metrics read outline and smells JSON" {
+    let smells = "{\"smells\":[{\"metric\":\"wrapper_ratio\",\"modules\":[{\"max_cc\":7,\"depth\":2.0,\"exprs\":4},{\"max_cc\":3,\"depth\":1.0,\"exprs\":2}]}]}"
+    let (max_cc, avg_depth) = parse_smells(smells)
+    assert max_cc == 7u64
+    assert avg_depth == 0.5
+    let outline = "{\"outline\":[{\"name\":\"dialysis.alpha\",\"file\":\"a.blood\",\"kind\":\"fn\",\"cc\":6,\"visibility\":\"pub\"},{\"name\":\"dialysis.MAX_CC\",\"file\":\"a.blood\",\"kind\":\"const\",\"cc\":1,\"visibility\":\"priv\"}]}"
+    let defs = parse_def_cc(outline)
+    assert defs.len() == 1u64
+    assert defs[0u64].name == "alpha"
+    assert defs[0u64].cc == 6u64
+    assert parse_outline(outline).len() == 2u64
+}
+
+test "parse_cycles parse_package and string helpers handle edge cases" {
+    assert parse_cycles("{\"cycles\":[\"a -> b\"]}") == ["a -> b"]
+    let (name, ns, entry) = parse_package("Package {\n    name: \"dialysis\"\n    entry: \"dialysis.main\"\n}\n")
+    assert name == "dialysis"
+    assert ns == "dialysis"
+    assert entry == "dialysis.main"
+    assert short_name("a.b.c") == "c"
+    assert short_name("plain") == "plain"
+    assert entry_namespace("dialysis.main") == "dialysis"
+    assert entry_namespace("main") == ""
+    assert unquote("\"quoted\"") == "quoted"
+    assert unquote("raw") == "raw"
+    assert cursor_u64(std.json.Cursor.new([]), "x", 3u64) == 3u64
+    assert first_line("one\ntwo") == "one"
+    assert failed_trace("broken", 5u64).status == 2u8
+}
