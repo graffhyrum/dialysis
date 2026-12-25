@@ -32,7 +32,7 @@ Run from the repo root:
 Observed output:
 
 ```text
-PASS build: built /home/graff/projects/dialysis/dialysis
+PASS build: built ./dialysis
 PASS clean: full clean copy exits 0 with zero findings and no repair notice
 PASS violating: full copy auto-repairs stepdown, reports lint/module-size/complexity, second run is idempotent
 PASS stepdown-only: full copy exits 0 with repair notice and zero findings, second run leaves file bytes identical

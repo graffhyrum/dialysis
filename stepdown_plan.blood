@@ -1,0 +1,138 @@
+namespace dialysis
+
+pub struct Block {
+    pub name: str,
+    pub kind: str,
+    pub is_test: bool,
+    pub start: u64,
+    pub end: u64,
+    pub text: str
+}
+
+pub fn plan_file(blocks: Vec<Block>, edges: Vec<CallEdge>) -> Option<Vec<Block>> {
+    let (adj, indeg) = build_call_graph(blocks, edges)
+    let .Some(prod) = order_group(blocks, adj, indeg, false) else { return .None }
+    let .Some(tests) = order_group(blocks, adj, indeg, true) else { return .None }
+    for b in move tests { prod.push(b) }
+    .Some(prod)
+}
+
+pub fn split_blocks(lines: Vec<str>) -> (Vec<str>, Vec<Block>) {
+    let (starts, names) = collect_starts(lines)
+    let header = slice_header(lines, starts)
+    (header, build_blocks(lines, starts, names))
+}
+
+pub fn rebuild_text(header: Vec<str>, blocks: Vec<Block>) -> str {
+    let lines = flatten_block_lines(header, blocks)
+    let out = std.text.join(lines, "\n")
+    out.push("\n")
+    out
+}
+
+pub fn same_order(left: Vec<Block>, right: Vec<Block>) -> bool {
+    if left.len() != right.len() { return false }
+    loop (i: u64 = 0u64) {
+        if i >= left.len() { break true }
+        if left[i].name != right[i].name || left[i].start != right[i].start { break false }
+        continue(i + 1u64)
+    }
+}
+
+
+priv fn build_call_graph(blocks: Vec<Block>, edges: Vec<CallEdge>) -> (Vec<Vec<u64>>, Vec<u64>) {
+    let n = blocks.len()
+    let adj: Vec<Vec<u64>> = []
+    let indeg: Vec<u64> = []
+    for _ in 0..n { adj.push([]); indeg.push(0u64) }
+    for e in edges {
+        let a = name_pos(blocks, e.caller)
+        let b = name_pos(blocks, e.callee)
+        if a < n && b < n && a != b && blocks[a].is_test == blocks[b].is_test && !adj[a].contains(b) {
+            adj[a].push(b)
+            indeg[b] = indeg[b] + 1u64
+        }
+    }
+    (adj, indeg)
+}
+
+priv fn order_group(blocks: Vec<Block>, adj: Vec<Vec<u64>>, indeg: Vec<u64>, want_test: bool) -> Option<Vec<Block>> {
+    let total = group_size(blocks, want_test)
+    if total == 0u64 { return .Some([]) }
+    let deg = indeg.clone()
+    let done: Vec<bool> = []
+    for _ in 0..blocks.len() { done.push(false) }
+    let out: Vec<Block> = []
+    let ordered = loop (emitted: u64 = 0u64) {
+        if emitted >= total { break out }
+        let pick = next_ready(blocks, deg, done, want_test)
+        if pick >= blocks.len() { return .None }
+        done[pick] = true
+        out.push(blocks[pick].clone())
+        release_dependents(mut deg, adj[pick])
+        continue(emitted + 1u64)
+    }
+    .Some(ordered)
+}
+
+priv fn group_size(blocks: Vec<Block>, want_test: bool) -> u64 {
+    let total: u64 = 0u64
+    for b in blocks { if b.is_test == want_test { total = total + 1u64 } }
+    total
+}
+
+priv fn release_dependents(mut deg: Vec<u64>, nexts: Vec<u64>) {
+    for next in nexts { deg[next] = deg[next] - 1u64 }
+}
+
+priv fn next_ready(blocks: Vec<Block>, deg: Vec<u64>, done: Vec<bool>, want_test: bool) -> u64 {
+    loop (i: u64 = 0u64) {
+        if i >= blocks.len() { break i }
+        if blocks[i].is_test == want_test && !done[i] && deg[i] == 0u64 { break i }
+        continue(i + 1u64)
+    }
+}
+
+priv fn name_pos(blocks: Vec<Block>, name: str) -> u64 {
+    loop (i: u64 = 0u64) {
+        if i >= blocks.len() { break i }
+        if blocks[i].name == name { break i }
+        continue(i + 1u64)
+    }
+}
+
+priv fn collect_starts(lines: Vec<str>) -> (Vec<u64>, Vec<(str, str)>) {
+    let starts: Vec<u64> = []
+    let names: Vec<(str, str)> = []
+    let n: u64 = 1u64
+    for line in lines {
+        let .Some((_, kind, name)) = decl_head(line.trim()) else { n = n + 1u64; continue }
+        starts.push(n)
+        names.push((name.trim().clone(), kind.clone()))
+        n = n + 1u64
+    }
+    (starts, names)
+}
+
+priv fn slice_header(lines: Vec<str>, starts: Vec<u64>) -> Vec<str> {
+    if starts.is_empty() { lines.clone() } else { lines.slice(0u64, starts[0u64] - 1u64) }
+}
+
+priv fn build_blocks(lines: Vec<str>, starts: Vec<u64>, names: Vec<(str, str)>) -> Vec<Block> {
+    let blocks: Vec<Block> = []
+    loop (i: u64 = 0u64) {
+        if i >= starts.len() { break blocks }
+        let start = starts[i]
+        let end = if i + 1u64 < starts.len() { starts[i + 1u64] - 1u64 } else { lines.len() }
+        let text = std.text.join(lines.slice(start - 1u64, end), "\n")
+        let (name, kind) = names[i]
+        blocks.push(Block { name: name.clone(), kind: kind.clone(), is_test: kind == "test", start, end, text })
+        continue(i + 1u64)
+    }
+}
+
+priv fn flatten_block_lines(header: Vec<str>, blocks: Vec<Block>) -> Vec<str> {
+    let lines: Vec<str> = header.clone()
+    for b in blocks { for line in b.text.split("\n") { lines.push(line.clone()) } }
+    lines
+}

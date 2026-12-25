@@ -1,21 +1,5 @@
 namespace dialysis
 
-@derive(Copy)
-pub struct CoverageLine {
-    pub line: u64,
-    pub hits: u64
-}
-
-pub struct FnCoverage {
-    pub file: str,
-    pub name: str,
-    pub start: u64,
-    pub end: u64,
-    pub fn_hits: u64,
-    pub lines: Vec<CoverageLine>,
-    pub coverage: f64
-}
-
 pub struct DefScore {
     pub file: str,
     pub name: str,
@@ -26,195 +10,60 @@ pub struct DefScore {
 }
 
 pub struct LcovTrace {
-    pub functions: Vec<FnCoverage>,
     pub lf: u64,
     pub lh: u64,
     pub status: u8,
     pub error: str,
+    pub scores: Vec<DefScore>,
     pub elapsed_ms: u64
 }
 
-pub fn parse_lcov(text: str, cwd: str) -> LcovTrace {
-    let functions: Vec<FnCoverage> = []
-    let lf: u64 = 0u64
-    let lh: u64 = 0u64
-    let file = ""
-    let heads: Vec<(u64, str)> = []
-    let fn_hits: Vec<(str, u64)> = []
-    let das: Vec<CoverageLine> = []
-    for line in text.lines() {
-        if line.starts_with("SF:") {
-            file = std.path.relative(cwd, line[3..].trim())
-        } else if line.starts_with("FN:") {
-            let .Some((a, b)) = pair(line, 3u64) else { continue }
-            let .Some(start) = parse_u(a) else { continue }
-            heads.push((start, b.trim().clone()))
-        } else if line.starts_with("FNDA:") {
-            let .Some((a, b)) = pair(line, 5u64) else { continue }
-            let .Some(hits) = parse_u(a) else { continue }
-            fn_hits.push((b.trim().clone(), hits))
-        } else if line.starts_with("DA:") {
-            let .Some((a, b)) = pair(line, 3u64) else { continue }
-            let .Some(line_no) = parse_u(a) else { continue }
-            let .Some(hits) = parse_u(b) else { continue }
-            das.push(CoverageLine { line: line_no, hits })
-            lf = lf + 1u64
-            if hits > 0u64 { lh = lh + 1u64 }
-        } else if line == "end_of_record" {
-            for f in move build_fn(file, heads, fn_hits, das) { functions.push(move f) }
-            file = ""
-            heads = []
-            fn_hits = []
-            das = []
-        }
-    }
-    LcovTrace { functions, lf, lh, status: 0u8, error: "", elapsed_ms: 0u64 }
+pub fn measure_coverage(cwd: str, outline: Vec<OutlineDecl>) -> LcovTrace needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let abs_cwd = std.path.resolve(cwd)?
+    let report = prepare_report_path(abs_cwd)?
+    let out = run_blood_cov(abs_cwd, report)?
+    read_cov_report(abs_cwd, report, out, outline)
 }
 
-pub fn score_defs(functions: Vec<FnCoverage>, defs: Vec<DefCc>) -> Vec<DefScore> {
-    let out: Vec<DefScore> = []
-    for f in functions {
-        if !is_prod_file(f.file) || !is_prod_name(f.name) { continue }
-        let .Some(cc) = cc_of(defs, f.file, f.name) else { continue }
-        out.push(DefScore {
-            file: f.file.clone(), name: f.name.clone(), line: f.start,
-            cc, coverage: f.coverage, crap: crap_of(cc, f.coverage)
-        })
+priv fn read_cov_report(abs_cwd: str, report: str, out: std.sys.Output, outline: Vec<OutlineDecl>) -> LcovTrace needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(report)?
+    } catch {
+        std.sys.IoError { .. } => return failed_trace("cannot read LCOV report", out.elapsed_ms),
+        std.Malformed { .. } => return failed_trace("LCOV report is not valid text", out.elapsed_ms)
     }
-    out
-}
-
-priv fn build_fn(file: str, heads: Vec<(u64, str)>, fn_hits: Vec<(str, u64)>, das: Vec<CoverageLine>) -> Vec<FnCoverage> {
-    let out: Vec<FnCoverage> = []
-    let last_da: u64 = 0u64
-    for d in das { last_da = std.num.max(last_da, d.line) }
-    loop (i: u64 = 0u64) {
-        if i >= heads.len() { break out }
-        let (start, name) = heads[i]
-        let end = if i + 1u64 < heads.len() { heads[i + 1u64].0 - 1u64 } else { std.num.max(last_da, start) }
-        let span = span_lines(das, start, end)
-        let (_, _, cov) = hit_ratio(span)
-        out.push(FnCoverage {
-            file: file.clone(), name: name.clone(), start, end,
-            fn_hits: lookup_hits(fn_hits, name), lines: span, coverage: cov
-        })
-        continue(i + 1u64)
+    let parsed = parse_lcov(text, abs_cwd)
+    let code = cov_exit_code(out.status)
+    if code != 0u8 || parsed.lf == 0u64 {
+        return failed_trace("blood-cov exited with status $code or produced an empty LCOV report", out.elapsed_ms)
+    }
+    LcovTrace {
+        lf: parsed.lf, lh: parsed.lh, status: 0u8, error: "",
+        scores: score_defs(parsed.functions, outline),
+        elapsed_ms: out.elapsed_ms
     }
 }
 
-priv fn span_lines(das: Vec<CoverageLine>, start: u64, end: u64) -> Vec<CoverageLine> {
-    let out: Vec<CoverageLine> = []
-    for d in das {
-        if d.line >= start && d.line <= end {
-            out.push(CoverageLine { line: d.line, hits: d.hits })
-        }
-    }
-    out
+pub fn failed_trace(error: str, elapsed_ms: u64) -> LcovTrace {
+    LcovTrace { lf: 0u64, lh: 0u64, status: 2u8, error: error.clone(), scores: [], elapsed_ms }
 }
 
-priv fn hit_ratio(lines: Vec<CoverageLine>) -> (u64, u64, f64) {
-    let hit: u64 = 0u64
-    for l in lines { if l.hits > 0u64 { hit = hit + 1u64 } }
-    let total = lines.len()
-    let cov = if total == 0u64 { 0.0 } else { hit.to_f64() / total.to_f64() }
-    (hit, total, cov)
+priv fn prepare_report_path(abs_cwd: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cov_dir = std.path.join(abs_cwd, ".blood")
+    std.sys.Fs.make_dir_all(cov_dir)?
+    let report = std.path.join(cov_dir, "dialysis-cov.lcov")
+    std.sys.write_text(report, "")?
+    report
 }
 
-priv fn lookup_hits(fn_hits: Vec<(str, u64)>, name: str) -> u64 {
-    for (key, hits) in fn_hits { if key == name { return hits } }
-    0u64
+priv fn run_blood_cov(abs_cwd: str, report: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood-cov")
+    std.sys.in_dir(mut cmd, abs_cwd)
+    std.sys.arg(mut cmd, "--lcov")
+    std.sys.arg(mut cmd, report)
+    std.sys.arg(mut cmd, "--json")
+    std.sys.arg(mut cmd, "test")
+    std.sys.Process.run_status(cmd)?
 }
 
-priv fn is_prod_file(file: str) -> bool {
-    !file.is_empty() && !file.starts_with("..") && !file.starts_with("std/")
-        && !file.contains("/std/") && !file.ends_with("_tests.blood")
-}
-
-priv fn is_prod_name(name: str) -> bool {
-    !name.contains("$") && !name.contains("<") && !name.contains("#")
-}
-
-priv fn cc_of(defs: Vec<DefCc>, file: str, name: str) -> Option<u64> {
-    for d in defs {
-        if d.file == file && d.name == name { return .Some(d.cc) }
-    }
-    .None
-}
-
-priv fn crap_of(cc: u64, coverage: f64) -> f64 {
-    let gap = 1.0 - coverage
-    cc.to_f64() * gap * gap
-}
-
-priv fn pair(text: str, at: u64) -> Option<(str, str)> {
-    let sep = text.find_from(",", at) catch { NotFound { .. } => return .None }
-    .Some((text[at..sep].clone(), text[sep + 1u64..].clone()))
-}
-
-priv fn parse_u(s: str) -> Option<u64> {
-    let t = s.trim()
-    if t.is_empty() { return .None }
-    for i in 0..t.len() {
-        let b = t.byte(i)
-        if b < 48u8 || b > 57u8 { return .None }
-    }
-    .Some(std.num.parse_u64(t) ?? 0u64)
-}
-
-test "parse_lcov computes line totals and per-function span coverage" {
-    let sample = "TN:\nSF:/work/main.blood\nFN:2,alpha\nFNDA:0,alpha\nFN:5,beta\nFNDA:1,beta\nDA:2,0\nDA:3,0\nDA:5,1\nDA:6,1\nLF:4\nLH:2\nend_of_record\n"
-    let trace = parse_lcov(sample, "/work")
-    assert trace.lf == 4u64
-    assert trace.lh == 2u64
-    assert trace.functions.len() == 2u64
-    assert trace.functions[0u64].name == "alpha"
-    assert trace.functions[0u64].start == 2u64
-    assert trace.functions[0u64].end == 4u64
-    assert trace.functions[0u64].fn_hits == 0u64
-    assert trace.functions[0u64].coverage == 0.0
-    assert trace.functions[1u64].name == "beta"
-    assert trace.functions[1u64].end == 6u64
-    assert trace.functions[1u64].fn_hits == 1u64
-    assert trace.functions[1u64].coverage == 1.0
-}
-
-test "score_defs applies CRAP formula and excludes test and generated symbols" {
-    let functions: Vec<FnCoverage> = [
-        FnCoverage { file: "a.blood", name: "hot", start: 3u64, end: 6u64, fn_hits: 0u64, lines: [], coverage: 0.5 },
-        FnCoverage { file: "a_tests.blood", name: "hot", start: 3u64, end: 6u64, fn_hits: 1u64, lines: [], coverage: 0.0 },
-        FnCoverage { file: "a.blood", name: "generated$$lambda", start: 9u64, end: 9u64, fn_hits: 0u64, lines: [], coverage: 0.0 },
-        FnCoverage { file: "../std/core.blood", name: "hot", start: 3u64, end: 6u64, fn_hits: 0u64, lines: [], coverage: 0.0 }
-    ]
-    let defs: Vec<DefCc> = [DefCc { file: "a.blood", name: "hot", cc: 8u64 }]
-    let scores = score_defs(functions, defs)
-    assert scores.len() == 1u64
-    assert scores[0u64].crap == 2.0
-    assert scores[0u64].line == 3u64
-}
-
-test "crap_of rises quadratically as coverage falls" {
-    assert crap_of(10u64, 1.0) == 0.0
-    assert crap_of(10u64, 0.5) == 2.5
-    assert crap_of(13u64, 0.0) == 13.0
-}
-
-test "parse_lcov handles multiple records and ignores malformed lines" {
-    let sample = "TN:\nSF:/work/a.blood\nFN:1,first\nFNDA:1,first\nDA:1,1\nDA:2,0\nend_of_record\nSF:/work/b.blood\nFN:4,second\nFNDA:0,second\nDA:4,0\nDA:5,1\nend_of_record\nFN:bad\nDA:nope,1\n"
-    let trace = parse_lcov(sample, "/work")
-    assert trace.lf == 4u64
-    assert trace.lh == 2u64
-    assert trace.functions.len() == 2u64
-    assert trace.functions[0u64].file == "a.blood"
-    assert trace.functions[0u64].coverage == 0.5
-    assert trace.functions[1u64].file == "b.blood"
-    assert trace.functions[1u64].coverage == 0.5
-    assert trace.functions[1u64].fn_hits == 0u64
-}
-
-test "parse_lcov rejects out-of-tree source paths in scoring" {
-    let sample = "SF:/other/std/core.blood\nFN:1,helper\nFNDA:0,helper\nDA:1,0\nend_of_record\n"
-    let trace = parse_lcov(sample, "/work")
-    assert trace.functions[0u64].file == "../other/std/core.blood"
-    let defs: Vec<DefCc> = [DefCc { file: "../other/std/core.blood", name: "helper", cc: 9u64 }]
-    assert score_defs(trace.functions, defs).is_empty()
-}
+priv fn cov_exit_code(status: std.sys.Exit) -> u8 { if status is .Code(c) { c } else { 255u8 } }

@@ -11,7 +11,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.P
         if mode == "record" {
             let label = args[1]
             let reps = if args.len() > 2u64 { parse_or(args[2], 3u64) } else { 3u64 }
-            let root = "/home/graff/projects/dialysis"
+            let root = project_root()
             let snap = capture(root, label, reps)?
             let path = write_snapshot(root, snap)?
             print_summary(snap, path)
@@ -21,7 +21,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.P
                 std.sys.Stdio.eprintln("usage: bench compare <label-a> <label-b>")
                 return 2u8
             }
-            compare("/home/graff/projects/dialysis", args[1], args[2])?
+            compare(project_root(), args[1], args[2])?
         } else {
             std.sys.Stdio.eprintln("usage: bench record <label> [reps] | compare <a> <b>")
             2u8
@@ -51,8 +51,15 @@ priv fn compare(root: str, a_label: str, b_label: str) -> u8 needs { std.sys.Fs,
     draw("median LoC / source file", a.stats.src_median_x100, b.stats.src_median_x100, 100u64)
     draw("total LoC / root", a.stats.total, b.stats.total, 1u64)
     draw("max LoC / root file", a.stats.max, b.stats.max, 1u64)
-    draw("exported symbols", a.stats.exports, b.stats.exports, 1u64)
+    draw("public API symbols", a.stats.api_symbols, b.stats.api_symbols, 1u64)
+    draw("internal module exports", a.stats.internal_exports, b.stats.internal_exports, 1u64)
     draw("cross-module refs", a.stats.cross_refs, b.stats.cross_refs, 1u64)
+    draw("prod LoC / file", a.stats.prod_avg_x100, b.stats.prod_avg_x100, 100u64)
+    draw("max prod LoC / file", a.stats.prod_max, b.stats.prod_max, 1u64)
+    draw("big files (>150 LoC)", a.stats.prod_big_files, b.stats.prod_big_files, 1u64)
+    draw("avg fn LoC", a.stats.avg_fn_x100, b.stats.avg_fn_x100, 100u64)
+    draw("max fn LoC", a.stats.max_fn, b.stats.max_fn, 1u64)
+    draw("big functions (>20 LoC)", a.stats.big_fns, b.stats.big_fns, 1u64)
     draw("binary bytes", a.binary_bytes, b.binary_bytes, 1u64)
     draw("check (median s)", a.check.median_ns, b.check.median_ns, 1000000000u64)
     draw("test (median s)", a.test_step.median_ns, b.test_step.median_ns, 1000000000u64)
@@ -73,7 +80,7 @@ priv fn draw(name: str, before: u64, after: u64, scale: u64) needs { std.sys.Std
     let pct_x10 = if before > 0u64 { (delta * 1000u64 + before / 2u64) / before } else { 0u64 }
     let sign = if after >= before { "+" } else { "-" }
     let verdict = if delta == 0u64 { "" } else if after < before { "BETTER" } else { "WORSE" }
-    std.sys.Stdio.eprintln("  $name: ${fmt(before, scale)} -> ${fmt(after, scale)}  ${sign}${fmt(pct_x10, 100u64)}% $verdict")
+    std.sys.Stdio.eprintln("  $name: ${fmt(before, scale)} -> ${fmt(after, scale)}  ${sign}${fmt(pct_x10, 10u64)}% $verdict")
 }
 
 priv fn fmt(v: u64, scale: u64) -> str {
@@ -81,7 +88,7 @@ priv fn fmt(v: u64, scale: u64) -> str {
     let whole = v / scale
     let frac = v % scale
     if scale == 100u64 { "${whole}.${pad2(frac)}" }
-    else if scale == 1000000000u64 { "${whole}.${pad2(frac / 10000000u64)}" }
+    else if scale == 10u64 { "${whole}.${frac}" }
     else { "${whole}.${pad2(frac / 10000000u64)}" }
 }
 
@@ -99,11 +106,15 @@ priv fn print_summary(s: Snapshot, path: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Recorded ${s.label} -> $path")
     std.sys.Stdio.eprintln("  avg LoC/root: ${fmt(s.stats.avg_x100, 100u64)} (files=${s.stats.files}, total=${s.stats.total}, max=${s.stats.max})")
     std.sys.Stdio.eprintln("  avg/median LoC/source: ${fmt(s.stats.src_avg_x100, 100u64)} / ${fmt(s.stats.src_median_x100, 100u64)}")
-    std.sys.Stdio.eprintln("  exports=${s.stats.exports}, functions=${s.stats.fns}, cross-refs=${s.stats.cross_refs}, binary=${s.binary_bytes} B")
+    std.sys.Stdio.eprintln("  api=${s.stats.api_symbols}, internal-exports=${s.stats.internal_exports}, functions=${s.stats.fns}, cross-refs=${s.stats.cross_refs}, binary=${s.binary_bytes} B")
+    std.sys.Stdio.eprintln("  prod files=${s.stats.prod_files}, avg/max prod LoC=${fmt(s.stats.prod_avg_x100, 100u64)}/${s.stats.prod_max}, big files=${s.stats.prod_big_files}")
+    std.sys.Stdio.eprintln("  functions=${s.stats.fn_count}, avg/max fn LoC=${fmt(s.stats.avg_fn_x100, 100u64)}/${s.stats.max_fn}, big fns=${s.stats.big_fns}")
     std.sys.Stdio.eprintln("  check=${fmt(s.check.median_ns, 1000000000u64)}s test=${fmt(s.test_step.median_ns, 1000000000u64)}s lint=${fmt(s.lint.median_ns, 1000000000u64)}s build=${fmt(s.build.median_ns, 1000000000u64)}s")
     std.sys.Stdio.eprintln("  run_full=${fmt(s.run_full.median_ns, 1000000000u64)}s dialysis_full=${fmt(s.dialysis_full.median_ns, 1000000000u64)}s demo=${fmt(s.demo.median_ns, 1000000000u64)}s")
     std.sys.Stdio.eprintln("  test: ${s.test_passed} passed, lint: ${s.lint_count}, full findings: ${s.full_findings}, deterministic: ${show_bool(s.full_deterministic)}")
     std.sys.Stdio.eprintln("  exits: check=${s.check.exit} test=${s.test_step.exit} lint=${s.lint.exit} full=${s.run_full.exit} demo=${s.demo.exit}")
 }
+
+priv fn project_root() -> str needs { std.sys.Env } { std.sys.Env.var("DIALYSIS_ROOT") ?? "." }
 
 priv fn parse_or(text: str, fallback: u64) -> u64 { std.num.parse_u64(text) ?? fallback }

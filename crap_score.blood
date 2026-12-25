@@ -1,0 +1,35 @@
+namespace dialysis
+
+pub fn score_defs(functions: Vec<FnCoverage>, decls: Vec<OutlineDecl>) -> Vec<DefScore> {
+    let out: Vec<DefScore> = []
+    for f in functions {
+        if !is_prod_file(f.file) || !is_prod_name(f.name) { continue }
+        let .Some(cc) = cc_of(decls, f.file, f.name) else { continue }
+        out.push(DefScore {
+            file: f.file.clone(), name: f.name.clone(), line: f.start,
+            cc, coverage: f.coverage, crap: crap_of(cc, f.coverage)
+        })
+    }
+    out
+}
+
+pub fn crap_of(cc: u64, coverage: f64) -> f64 {
+    let gap = 1.0 - coverage
+    cc.to_f64() * gap * gap
+}
+
+priv fn is_prod_file(file: str) -> bool {
+    !file.is_empty() && !file.starts_with("..") && !file.starts_with("std/")
+        && !file.contains("/std/") && !file.ends_with("_tests.blood")
+}
+
+priv fn is_prod_name(name: str) -> bool {
+    !name.contains("$") && !name.contains("<") && !name.contains("#")
+}
+
+priv fn cc_of(decls: Vec<OutlineDecl>, file: str, name: str) -> Option<u64> {
+    for d in decls {
+        if d.kind == "fn" && d.file == file && d.name == name { return .Some(d.cc) }
+    }
+    .None
+}

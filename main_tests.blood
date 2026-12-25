@@ -1,0 +1,27 @@
+namespace dialysis
+
+test "format_finding includes location and rule" {
+    let f = Finding { check: "lint", file: "a.blood", line: 7u64, rule: "r", message: "m" }
+    assert format_finding(f) == "a.blood:7:lint:r: m\n"
+}
+
+
+test "changed_files selects blood files from git diff" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("dialysis-git")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let p = dir.path()
+        run_git(p, ["init", "-q"])?
+        run_git(p, ["config", "user.email", "demo@example.test"])?
+        run_git(p, ["config", "user.name", "dialysis demo"])?
+        std.sys.write_text(std.path.join(p, "package.blood"), "Package {\n    name: \"fixture\"\n    version: \"0.1.0\"\n    entry: \"fixture.main\"\n}\n")?
+        std.sys.write_text(std.path.join(p, "main.blood"), "namespace fixture\n\npub fn main() -> u64 { 1u64 }\n")?
+        run_git(p, ["add", "."])?
+        run_git(p, ["commit", "-qm", "initial"])?
+        std.sys.write_text(std.path.join(p, "main.blood"), "namespace fixture\n\npub fn main() -> u64 { 2u64 }\n")?
+        let files = changed_files(p)?
+        assert files == ["main.blood"]
+        append_changed(mut files, "notes.txt\nmain.blood\nother.blood\n")
+        assert files.len() == 2u64
+    }
+}

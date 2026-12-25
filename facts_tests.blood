@@ -44,17 +44,18 @@ test "parse_lint_findings joins spans and falls back to declaration sites" {
     assert find_site([FileFacts { file: "a.blood", lines: 10u64, decls: [Decl { name: "callee", file: "a.blood", line: 5u64, visibility: "priv", kind: "fn" }], edges: [] }], "callee") == ("a.blood", 5u64)
 }
 
-test "parse_smells parse_def_cc and smell_metrics read outline and smells JSON" {
+test "parse_smells and smell_metrics read outline and smells JSON" {
     let smells = "{\"smells\":[{\"metric\":\"wrapper_ratio\",\"modules\":[{\"max_cc\":7,\"depth\":2.0,\"exprs\":4},{\"max_cc\":3,\"depth\":1.0,\"exprs\":2}]}]}"
     let (max_cc, avg_depth) = parse_smells(smells)
     assert max_cc == 7u64
     assert avg_depth == 0.5
     let outline = "{\"outline\":[{\"name\":\"dialysis.alpha\",\"file\":\"a.blood\",\"kind\":\"fn\",\"cc\":6,\"visibility\":\"pub\"},{\"name\":\"dialysis.MAX_CC\",\"file\":\"a.blood\",\"kind\":\"const\",\"cc\":1,\"visibility\":\"priv\"}]}"
-    let defs = parse_def_cc(outline)
-    assert defs.len() == 1u64
-    assert defs[0u64].name == "alpha"
-    assert defs[0u64].cc == 6u64
-    assert parse_outline(outline).len() == 2u64
+    let decls = parse_outline(outline)
+    assert decls.len() == 2u64
+    assert decls[0u64].name == "alpha"
+    assert decls[0u64].cc == 6u64
+    assert decls[1u64].kind == "const"
+    assert decls[1u64].cc == 1u64
 }
 
 test "parse_cycles parse_package and string helpers handle edge cases" {
@@ -71,5 +72,4 @@ test "parse_cycles parse_package and string helpers handle edge cases" {
     assert unquote("raw") == "raw"
     assert cursor_u64(std.json.Cursor.new([]), "x", 3u64) == 3u64
     assert first_line("one\ntwo") == "one"
-    assert failed_trace("broken", 5u64).status == 2u8
 }

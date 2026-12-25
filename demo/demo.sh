@@ -15,7 +15,7 @@ if ! (cd "$ROOT" && blood build >/dev/null); then
     echo "FAIL build: blood build failed"
     exit 1
 fi
-echo "PASS build: built $ROOT/dialysis"
+echo "PASS build: built ./dialysis"
 
 failures=0
 OUT="$(mktemp /tmp/opencode/dialysis-demo-out.XXXXXX)"

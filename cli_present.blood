@@ -1,0 +1,12 @@
+namespace dialysis
+
+pub fn format_report(r: Report) -> str {
+    let out = ""
+    for f in r.findings { out.push(format_finding(f)) }
+    out.push("dialysis ${r.mode}: ${r.checks_run} checks, ${r.findings.len()} findings, ${r.elapsed_ms} ms\n")
+    out
+}
+
+pub fn format_finding(f: Finding) -> str {
+    "${f.file}:${f.line}:${f.check}:${f.rule}: ${f.message}\n"
+}

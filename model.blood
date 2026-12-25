@@ -16,6 +16,15 @@ pub struct Decl {
     pub kind: str
 }
 
+pub struct OutlineDecl {
+    pub name: str,
+    pub file: str,
+    pub line: u64,
+    pub visibility: str,
+    pub kind: str,
+    pub cc: u64
+}
+
 pub struct CallEdge {
     pub caller: str,
     pub callee: str,

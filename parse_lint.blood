@@ -1,0 +1,40 @@
+namespace dialysis
+
+pub fn parse_lint_findings(text: str, count: u64, files: Vec<FileFacts>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if count == 0u64 { return out }
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("findings") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        out.push(lint_item(item, files))
+        continue(c)
+    }
+}
+
+priv fn lint_item(item: std.json.Cursor, files: Vec<FileFacts>) -> Finding {
+    let rule = cursor_str(item, "rule", "lint")
+    let message = cursor_str(item, "message", "lint finding")
+    let (file, line) = lint_location(item, files)
+    Finding { check: "lint", file, line, rule, message }
+}
+
+priv fn lint_location(item: std.json.Cursor, files: Vec<FileFacts>) -> (str, u64) {
+    let span = item.field("span") catch { std.json.Bad { .. } => std.json.Cursor.new([]) }
+    let site = item.field("site") catch { std.json.Bad { .. } => std.json.Cursor.new([]) }
+    let span_file = cursor_str(span, "file", "?")
+    let span_line = cursor_u64(span, "line", 0u64)
+    let file = if span_file == "?" { cursor_str(site, "file", "?") } else { span_file }
+    let line = if span_line == 0u64 { cursor_u64(site, "line", 0u64) } else { span_line }
+    if file == "?" { find_site(files, short_name(cursor_str(item, "def_name", ""))) }
+    else { (file, line) }
+}
+pub fn find_site(files: Vec<FileFacts>, name: str) -> (str, u64) {
+    for f in files {
+        for d in f.decls {
+            if d.name == name || d.name == "test:$name" { return (d.file.clone(), d.line) }
+        }
+    }
+    ("?", 0u64)
+}
+

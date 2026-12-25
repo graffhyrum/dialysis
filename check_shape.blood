@@ -1,0 +1,45 @@
+namespace dialysis
+
+priv const MAX_EXPORTS_PER_FILE: u64 = 6
+priv const MAX_LINES_PER_FILE: u64 = 300
+priv const MAX_CC: u64 = 15
+priv const MAX_DEPTH: f64 = 4.0
+
+pub fn module_size_findings(files: Vec<FileFacts>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for f in files {
+        let exports = export_count(f.decls)
+        if exports > MAX_EXPORTS_PER_FILE { out.push(export_ceiling_finding(f.file, exports)) }
+        if f.lines > MAX_LINES_PER_FILE { out.push(file_length_finding(f.file, f.lines)) }
+    }
+    out
+}
+
+pub fn complexity_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.max_cc > MAX_CC { out.push(max_cc_finding(facts.max_cc)) }
+    if facts.avg_depth > MAX_DEPTH { out.push(depth_finding(facts.avg_depth)) }
+    out
+}
+
+priv fn export_count(decls: Vec<Decl>) -> u64 {
+    let count: u64 = 0u64
+    for d in decls { if d.visibility == "pub" { count = count + 1u64 } }
+    count
+}
+
+priv fn export_ceiling_finding(file: str, exports: u64) -> Finding {
+    Finding { check: "module-size", file: file.clone(), line: 0u64, rule: "export_ceiling", message: "$file exports $exports declarations (limit $MAX_EXPORTS_PER_FILE)" }
+}
+
+priv fn file_length_finding(file: str, lines: u64) -> Finding {
+    Finding { check: "module-size", file: file.clone(), line: MAX_LINES_PER_FILE, rule: "file_length", message: "$file has $lines lines (limit $MAX_LINES_PER_FILE)" }
+}
+
+priv fn max_cc_finding(max_cc: u64) -> Finding {
+    Finding { check: "complexity", file: ".", line: 0u64, rule: "max_cc", message: "max_cc is $max_cc (limit $MAX_CC)" }
+}
+
+priv fn depth_finding(avg_depth: f64) -> Finding {
+    Finding { check: "complexity", file: ".", line: 0u64, rule: "depth", message: "average expression depth is $avg_depth (limit $MAX_DEPTH)" }
+}

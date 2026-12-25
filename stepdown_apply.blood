@@ -1,0 +1,52 @@
+namespace dialysis
+
+@derive(Copy, Eq)
+priv enum RepairStatus {
+    Unchanged,
+    Repaired,
+    Failed,
+}
+
+pub fn apply_repair(cwd: str, files: Vec<str>) -> (Vec<Finding>, Vec<str>) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let findings: Vec<Finding> = []
+    let repaired: Vec<str> = []
+    for file in files {
+        let status = repair_one(cwd, file)?
+        if status is .Failed { findings.push(repair_failed(file)) }
+        else if status is .Repaired { repaired.push(file.clone()) }
+    }
+    (findings, repaired)
+}
+
+priv fn repair_one(cwd: str, file: str) -> RepairStatus needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = std.path.join(cwd, file)
+    let original = std.sys.Fs.read_text(path)?
+    let lines = std.text.lines(original)
+    let decls = scan_source(file, original)?
+    let edges = scan_call_edges(decls, lines)
+    let (header, blocks) = split_blocks(lines)
+    let .Some(planned) = plan_file(blocks, edges) else { return .Failed }
+    if same_order(blocks, planned) { return .Unchanged }
+    let rebuilt = rebuild_text(header, planned)
+    std.sys.write_text(path, rebuilt)?
+    rollback_if_invalid(cwd, path, original)?
+}
+
+priv fn rollback_if_invalid(cwd: str, path: str, original: str) -> RepairStatus needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    if verify_order(cwd)? == 0u8 { return .Repaired }
+    std.sys.write_text(path, original)?
+    .Failed
+}
+
+pub fn verify_order(cwd: str) -> u8 needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    std.sys.in_dir(mut cmd, cwd)
+    std.sys.arg(mut cmd, "check")
+    std.sys.arg(mut cmd, "--all-errors")
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code(c) { c } else { 255u8 }
+}
+
+priv fn repair_failed(file: str) -> Finding {
+    Finding { check: "stepdown", file: file.clone(), line: 0u64, rule: "repair_failed", message: "cannot repair stepdown in $file: call cycle or unsafe order" }
+}

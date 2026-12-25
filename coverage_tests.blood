@@ -1,0 +1,69 @@
+namespace dialysis
+
+test "parse_lcov computes line totals and per-function span coverage" {
+    let sample = "TN:\nSF:/work/main.blood\nFN:2,alpha\nFNDA:0,alpha\nFN:5,beta\nFNDA:1,beta\nDA:2,0\nDA:3,0\nDA:5,1\nDA:6,1\nLF:4\nLH:2\nend_of_record\n"
+    let parsed = parse_lcov(sample, "/work")
+    assert parsed.lf == 4u64
+    assert parsed.lh == 2u64
+    assert parsed.functions.len() == 2u64
+    assert parsed.functions[0u64].name == "alpha"
+    assert parsed.functions[0u64].start == 2u64
+    assert parsed.functions[0u64].end == 4u64
+    assert parsed.functions[0u64].fn_hits == 0u64
+    assert parsed.functions[0u64].coverage == 0.0
+    assert parsed.functions[1u64].name == "beta"
+    assert parsed.functions[1u64].end == 6u64
+    assert parsed.functions[1u64].fn_hits == 1u64
+    assert parsed.functions[1u64].coverage == 1.0
+}
+
+test "score_defs joins outline complexity and filters non-function declarations" {
+    let decls: Vec<OutlineDecl> = [
+        OutlineDecl { name: "hot", file: "a.blood", line: 0u64, visibility: "pub", kind: "fn", cc: 8u64 },
+        OutlineDecl { name: "MAX_CC", file: "a.blood", line: 0u64, visibility: "priv", kind: "const", cc: 1u64 }
+    ]
+    let functions: Vec<FnCoverage> = [
+        FnCoverage { file: "a.blood", name: "hot", start: 3u64, end: 6u64, fn_hits: 0u64, lines: [], coverage: 0.5 },
+        FnCoverage { file: "a_tests.blood", name: "hot", start: 3u64, end: 6u64, fn_hits: 1u64, lines: [], coverage: 0.0 },
+        FnCoverage { file: "a.blood", name: "generated$$lambda", start: 9u64, end: 9u64, fn_hits: 0u64, lines: [], coverage: 0.0 },
+        FnCoverage { file: "a.blood", name: "MAX_CC", start: 1u64, end: 2u64, fn_hits: 0u64, lines: [], coverage: 0.0 },
+        FnCoverage { file: "../std/core.blood", name: "hot", start: 3u64, end: 6u64, fn_hits: 0u64, lines: [], coverage: 0.0 }
+    ]
+    let scores = score_defs(functions, decls)
+    assert scores.len() == 1u64
+    assert scores[0u64].cc == 8u64
+    assert scores[0u64].crap == 2.0
+    assert scores[0u64].line == 3u64
+}
+
+test "crap_of and failed_trace implement fail-closed scoring policy" {
+    assert crap_of(10u64, 1.0) == 0.0
+    assert crap_of(10u64, 0.5) == 2.5
+    assert crap_of(13u64, 0.0) == 13.0
+    let trace = failed_trace("broken", 5u64)
+    assert trace.status == 2u8
+    assert trace.error == "broken"
+    assert trace.lf == 0u64
+    assert trace.elapsed_ms == 5u64
+}
+
+test "parse_lcov handles multiple records and ignores malformed lines" {
+    let sample = "TN:\nSF:/work/a.blood\nFN:1,first\nFNDA:1,first\nDA:1,1\nDA:2,0\nend_of_record\nSF:/work/b.blood\nFN:4,second\nFNDA:0,second\nDA:4,0\nDA:5,1\nend_of_record\nFN:bad\nDA:nope,1\n"
+    let parsed = parse_lcov(sample, "/work")
+    assert parsed.lf == 4u64
+    assert parsed.lh == 2u64
+    assert parsed.functions.len() == 2u64
+    assert parsed.functions[0u64].file == "a.blood"
+    assert parsed.functions[0u64].coverage == 0.5
+    assert parsed.functions[1u64].file == "b.blood"
+    assert parsed.functions[1u64].coverage == 0.5
+    assert parsed.functions[1u64].fn_hits == 0u64
+}
+
+test "parse_lcov rejects out-of-tree source paths in scoring" {
+    let sample = "SF:/other/std/core.blood\nFN:1,helper\nFNDA:0,helper\nDA:1,0\nend_of_record\n"
+    let parsed = parse_lcov(sample, "/work")
+    assert parsed.functions[0u64].file == "../other/std/core.blood"
+    let decls: Vec<OutlineDecl> = [OutlineDecl { name: "helper", file: "../other/std/core.blood", line: 0u64, visibility: "priv", kind: "fn", cc: 9u64 }]
+    assert score_defs(parsed.functions, decls).is_empty()
+}

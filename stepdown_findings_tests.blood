@@ -1,0 +1,10 @@
+namespace dialysis
+
+test "stepdown_findings flags inverted order" {
+    let decls: Vec<Decl> = [
+        Decl { name: "caller", file: "a.blood", line: 10u64, visibility: "pub", kind: "fn" },
+        Decl { name: "callee", file: "a.blood", line: 2u64, visibility: "priv", kind: "fn" }
+    ]
+    let edges: Vec<CallEdge> = [CallEdge { caller: "caller", callee: "callee", line: 11u64 }]
+    assert stepdown_findings(edges, decls).len() == 1u64
+}

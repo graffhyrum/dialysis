@@ -1,0 +1,9 @@
+namespace dialysis
+
+pub fn cursor_f64(c: std.json.Cursor, key: str, fallback: f64) -> f64 { c.f64_or(key, fallback) ?? fallback }
+
+pub fn cursor_u64(c: std.json.Cursor, key: str, fallback: u64) -> u64 { c.u64_or(key, fallback) ?? fallback }
+
+pub fn cursor_str(c: std.json.Cursor, key: str, fallback: str) -> str { c.str_or(key, fallback) ?? fallback.clone() }
+
+pub fn next_item(mut c: std.json.Cursor) -> Option<std.json.Cursor> { try { c.next_elem()? } catch { std.json.Bad { .. } => .None } }

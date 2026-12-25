@@ -6,22 +6,21 @@ This is a standalone Blood package that measures `dialysis` gate speed and sourc
 
 `model.blood` defines `StepTiming`, `Stats`, and `Snapshot`. `capture` produces a `Snapshot`, `write_snapshot` encodes it as JSON, and `compare` decodes two snapshots and prints deltas marked BETTER or WORSE.
 
-## Run from this directory
+## Run
+
+From `scripts/bench` with `blood` on `PATH`:
 
 ```bash
-export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood test && blood lint --json   # require "count": 0
-blood run -- record <label> [reps]               # reps defaults to 3
-blood run -- compare <label-a> <label-b>
+DIALYSIS_ROOT=../.. blood run -- record <label> [reps]   # reps defaults to 3
+DIALYSIS_ROOT=../.. blood run -- compare <label-a> <label-b>
 ```
 
-`record` times `blood check`, `blood test`, `blood lint --json`, `blood build`, `blood run -- full .`, `./dialysis full .`, and `./demo/demo.sh`. It scans root `.blood` files for line counts, exports, function counts, and cross-module references. It also repeats `./dialysis full .` with millisecond jitter normalized to record determinism. Snapshots land in `/home/graff/projects/dialysis/.benchmarks/<label>.json`, which the root `.gitignore` excludes.
+`blood run scripts/bench/main.blood -- record <label>` also works from the repo root. `DIALYSIS_ROOT` selects the project root (defaults to `.`), and `BLOOD_BIN` selects the `blood` executable (defaults to `blood`). Child processes inherit `PATH`, so no machine-specific paths are required. Snapshots land in `<DIALYSIS_ROOT>/.benchmarks/<label>.json`, which the root `.gitignore` excludes.
 
-Verify this package with the full check, test, and lint command before committing changes. Require `"count":0` from `blood lint --json` because advice-only findings exit 0.
+`record` times `blood check`, `blood test`, `blood lint --json`, `blood build`, `blood run -- full .`, `./dialysis full .`, and `./demo/demo.sh`. It scans root `.blood` files for line counts, exports, function counts, and cross-module references. It also repeats `./dialysis full .` with millisecond jitter normalized to record determinism.
 
-## Machine-specific paths
-
-`main.blood` and `runner.blood` hardcode the project root `/home/graff/projects/dialysis` and the Blood binary `/home/graff/.blood/bin/blood`. `runner.blood` also pins `/home/graff/.blood/toolchains/v0.0.22` in the child process PATH. Update all three places when moving to another machine or toolchain.
+Verify this package with `blood check && blood test && blood lint --json` from `scripts/bench` before committing changes. Require `"count":0` from `blood lint --json` because advice-only findings exit 0.
 
 ## Snapshot schema
 

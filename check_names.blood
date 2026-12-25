@@ -1,0 +1,30 @@
+namespace dialysis
+
+pub fn stutter_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.package_name != facts.ns { out.push(namespace_alignment(facts.package_name, facts.ns)) }
+    if !facts.entry.starts_with("${facts.ns}.") { out.push(entry_alignment(facts.entry, facts.ns)) }
+    for f in stuttering_decls(facts.outline, facts.ns) { out.push(f.clone()) }
+    out
+}
+
+priv fn namespace_alignment(package_name: str, ns: str) -> Finding {
+    Finding { check: "names", file: "package.blood", line: 1u64, rule: "namespace_alignment", message: "package $package_name does not match namespace $ns" }
+}
+
+priv fn entry_alignment(entry: str, ns: str) -> Finding {
+    Finding { check: "names", file: "package.blood", line: 4u64, rule: "entry_alignment", message: "entry $entry is outside namespace $ns" }
+}
+
+priv fn stuttering_decls(outline: Vec<OutlineDecl>, ns: str) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    let prefix = "${ns}_"
+    for d in outline {
+        if d.visibility == "pub" && d.name.starts_with(prefix) { out.push(stutter_finding(d, ns)) }
+    }
+    out
+}
+
+priv fn stutter_finding(d: OutlineDecl, ns: str) -> Finding {
+    Finding { check: "names", file: d.file.clone(), line: d.line, rule: "stutter", message: "${d.name} stutters namespace $ns" }
+}

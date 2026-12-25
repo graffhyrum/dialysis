@@ -248,7 +248,6 @@ blood run -- full .
 - **Line scanner, not compiler spans.** Source order and call edges come from a fail-closed line scanner joined to `blood map --outline --json`, because Blood does not yet expose declaration spans. A compiler query returning source-ordered declarations is the preferred upstream fix.
 - **Full mode is non-recursive.** `full` lists `.blood` files in the root of the target directory; `commit` can include nested paths reported by `git diff`.
 - **Requires `blood` and `blood-cov`.** `check`, `lint`, `map`, and `blood-cov` are invoked as subprocesses; there is no packaged installer or standalone binary distribution. `blood-cov` measures native execution only, so VM-only tests, `--fuzz`, and `--replay` are outside its trace.
-- **No license file** is present in this repository yet.
 
 ## FAQ
 
@@ -276,4 +275,4 @@ Issues and pull requests are welcome. Please run the full gate and `./demo/demo.
 
 ## License
 
-No `LICENSE` file is present in this repository yet.
+MIT. See [LICENSE](LICENSE).

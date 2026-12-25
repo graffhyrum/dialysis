@@ -1,0 +1,55 @@
+namespace dialysis
+
+pub fn decl_head(line: str) -> Option<(str, str, str)> {
+    if line.starts_with("test \"") { return parse_test_header(line) }
+    let (vis, rest) = split_visibility(line)
+    let kind = decl_kind(rest)
+    if kind.is_empty() { return .None }
+    let name = ident_of(rest[kind.len() + 1u64..].clone())
+    if name.is_empty() { .None } else { .Some((vis, kind, name)) }
+}
+
+pub fn is_decl_start(line: str) -> bool {
+    line.starts_with("test \"") || has_decl_prefix(line)
+}
+
+pub fn ident_of(text: str) -> str {
+    loop (i: u64 = 0u64) {
+        if i >= text.len() { break text[0..text.floor_char_boundary(i)].clone() }
+        let b = text.byte(i)
+        if b == 40u8 || b == 123u8 || b == 60u8 || b == 32u8 || b == 58u8 || b == 9u8 {
+            break text[0..text.floor_char_boundary(i)].clone()
+        }
+        continue(i + 1u64)
+    }
+}
+
+priv fn parse_test_header(line: str) -> Option<(str, str, str)> {
+    let end = line.find_from("\"", 6u64) catch { NotFound { .. } => return .None }
+    .Some(("priv", "test", "test:${line[6..end].clone()}"))
+}
+
+priv fn split_visibility(line: str) -> (str, str) {
+    if line.starts_with("pub ") { ("pub", line[4..].clone()) }
+    else if line.starts_with("priv ") { ("priv", line[5..].clone()) }
+    else { ("priv", line.clone()) }
+}
+
+priv fn decl_kind(rest: str) -> str {
+    if rest.starts_with("fn ") { "fn" }
+    else if rest.starts_with("struct ") { "struct" }
+    else if rest.starts_with("enum ") { "enum" }
+    else if rest.starts_with("trait ") { "trait" }
+    else { "" }
+}
+
+priv fn has_decl_prefix(line: str) -> bool {
+    let stems = ["fn ", "struct ", "enum ", "trait "]
+    let prefixes = ["pub ", "priv ", ""]
+    for prefix in prefixes {
+        for stem in stems {
+            if line.starts_with("${prefix}${stem}") { return true }
+        }
+    }
+    false
+}

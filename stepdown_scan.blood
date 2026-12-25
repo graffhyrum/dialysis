@@ -1,0 +1,65 @@
+namespace dialysis
+
+pub fn scan_source(file: str, text: str) -> Vec<Decl> fails { std.Malformed } {
+    let decls: Vec<Decl> = []
+    let n: u64 = 1u64
+    for line in std.text.lines(text) {
+        let trimmed = line.trim()
+        let head = decl_head(trimmed)
+        if head.is_none() && is_decl_start(trimmed) { fail std.Malformed { at: n } }
+        let .Some((vis, kind, name)) = head else { n = n + 1u64; continue }
+        decls.push(Decl { name, file: file.clone(), line: n, visibility: vis, kind })
+        n = n + 1u64
+    }
+    decls
+}
+
+pub fn scan_call_edges(decls: Vec<Decl>, lines: Vec<str>) -> Vec<CallEdge> {
+    let names = declared_fn_names(decls)
+    let edges: Vec<CallEdge> = []
+    let n: u64 = 1u64
+    let owner: str = ""
+    for line in lines {
+        let here = decl_at(decls, n)
+        if !here.is_empty() { owner = if here.starts_with("test:") { "" } else { here } }
+        for callee in names {
+            if !owner.is_empty() && callee != owner && has_call(line, callee) {
+                edges.push(CallEdge { caller: owner.clone(), callee: callee.clone(), line: n })
+            }
+        }
+        n = n + 1u64
+    }
+    edges
+}
+
+pub fn decl_at(decls: Vec<Decl>, line: u64) -> str {
+    for d in decls { if d.line == line { return d.name.clone() } }
+    ""
+}
+
+pub fn has_call(line: str, callee: str) -> bool {
+    let at = line.find("$callee(") catch { NotFound { .. } => return false }
+    if at == 0u64 { return true }
+    let prev = line.byte(at - 1u64)
+    prev != 46u8 && !is_ident_byte(prev)
+}
+
+pub fn line_of(decls: Vec<Decl>, name: str) -> u64 {
+    for d in decls { if d.name == name { return d.line } }
+    0u64
+}
+
+pub fn file_of(decls: Vec<Decl>, name: str) -> str {
+    for d in decls { if d.name == name { return d.file.clone() } }
+    ""
+}
+
+priv fn declared_fn_names(decls: Vec<Decl>) -> Vec<str> {
+    let names: Vec<str> = []
+    for d in decls { if d.kind == "fn" { names.push(d.name.clone()) } }
+    names
+}
+
+priv fn is_ident_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}

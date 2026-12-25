@@ -1,0 +1,21 @@
+namespace dialysis
+
+pub fn all_stepdown(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for f in facts.files {
+        for finding in stepdown_findings(f.edges, f.decls) {
+            out.push(finding.clone())
+        }
+    }
+    out
+}
+
+pub fn cycle_findings(cycles: Vec<str>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for c in cycles { out.push(cycle_finding(c)) }
+    out
+}
+
+priv fn cycle_finding(cycle: str) -> Finding {
+    Finding { check: "cycles", file: ".", line: 0u64, rule: "dependency_cycle", message: "dependency cycle: $cycle" }
+}

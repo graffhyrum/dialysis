@@ -1,0 +1,45 @@
+namespace dialysis
+
+pub fn parse_outline(text: str) -> Vec<OutlineDecl> {
+    let out: Vec<OutlineDecl> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("outline") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        out.push(outline_decl(item))
+        continue(c)
+    }
+}
+
+pub fn parse_cycles(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("cycles") catch { std.json.Bad { .. } => return out }
+    loop (c: std.json.Cursor = arr) {
+        let .Some(item) = next_item(mut c) else { break out }
+        out.push(item.as_str() catch { std.json.Bad { .. } => "dependency cycle" })
+        continue(c)
+    }
+}
+
+pub fn parse_package(text: str) -> (str, str, str) {
+    let name: str = ""
+    let entry: str = ""
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("name:") { name = unquote(trimmed[5..]) }
+        if trimmed.starts_with("entry:") { entry = unquote(trimmed[6..]) }
+    }
+    (name, entry_namespace(entry), entry)
+}
+
+priv fn outline_decl(item: std.json.Cursor) -> OutlineDecl {
+    OutlineDecl {
+        name: short_name(cursor_str(item, "name", "")),
+        file: cursor_str(item, "file", "?"),
+        line: 0u64,
+        visibility: cursor_str(item, "visibility", "priv"),
+        kind: cursor_str(item, "kind", "fn"),
+        cc: cursor_u64(item, "cc", 0u64)
+    }
+}

@@ -1,0 +1,8 @@
+namespace bench
+
+test "fmt scales values for tables" {
+    assert fmt(14630u64, 100u64) == "146.30"
+    assert fmt(250u64, 10u64) == "25.0"
+    assert fmt(3890512u64, 1000000000u64) == "0.00"
+    assert fmt(8680000000u64, 1000000000u64) == "8.68"
+}

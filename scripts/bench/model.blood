@@ -17,9 +17,19 @@ pub struct Stats {
     pub src_total: u64,
     pub src_avg_x100: u64,
     pub src_median_x100: u64,
-    pub exports: u64,
+    pub api_symbols: u64,
+    pub internal_exports: u64,
     pub fns: u64,
     pub cross_refs: u64,
+    pub prod_files: u64,
+    pub prod_total: u64,
+    pub prod_max: u64,
+    pub prod_avg_x100: u64,
+    pub prod_big_files: u64,
+    pub fn_count: u64,
+    pub avg_fn_x100: u64,
+    pub max_fn: u64,
+    pub big_fns: u64,
 }
 
 @derive(std.Json)

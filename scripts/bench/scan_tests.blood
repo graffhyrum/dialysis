@@ -31,3 +31,21 @@ test "parse_after extracts first integer after token" {
 test "normalize_ms hides timing jitter" {
     assert normalize_ms("dialysis full: 7 checks, 0 findings, 3270 ms\n") == normalize_ms("dialysis full: 7 checks, 0 findings, 3102 ms\n")
 }
+
+test "structure_stats separates public API from internal module exports" {
+    let texts: Vec<(str, str)> = [
+        ("main.blood", "pub fn main() -> u8 { parse_item() }\npriv fn helper() -> u8 { 0u8 }\n"),
+        ("adapter.blood", "pub fn parse_item() -> u64 { 1u64 }\n")
+    ]
+    let (api, internal, fns, refs) = structure_stats(texts)
+    assert api == 1u64
+    assert internal == 1u64
+    assert fns == 3u64
+    assert refs == 1u64
+}
+
+test "file_fn_sizes measures functions and ignores tests" {
+    let text = "namespace demo\n\npub fn a() -> u64 {\n  1u64\n}\n\npriv fn b() -> u64 {\n  a()\n}\n\ntest \"t\" { assert true }\n"
+    let sizes = file_fn_sizes(std.text.lines(text))
+    assert sizes == [3u64, 3u64]
+}

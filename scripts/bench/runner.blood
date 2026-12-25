@@ -5,13 +5,14 @@ priv struct TimedRun {
     pub output: std.sys.Output,
 }
 
-pub fn capture(root: str, label: str, reps: u64) -> Snapshot needs { std.sys.Clock, std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn capture(root: str, label: str, reps: u64) -> Snapshot needs { std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     std.sys.Fs.make_dir_all("/tmp/opencode")?
-    let (check, _) = time_step(root, "/home/graff/.blood/bin/blood", ["check"], reps)?
-    let (test_stat, test_out) = time_step(root, "/home/graff/.blood/bin/blood", ["test"], reps)?
-    let (lint, lint_out) = time_step(root, "/home/graff/.blood/bin/blood", ["lint", "--json"], reps)?
-    let (build, _) = time_step(root, "/home/graff/.blood/bin/blood", ["build"], reps)?
-    let (run_full, full_out) = time_step(root, "/home/graff/.blood/bin/blood", ["run", "--", "full", "."], reps)?
+    let blood = std.sys.Env.var("BLOOD_BIN") ?? "blood"
+    let (check, _) = time_step(root, blood, ["check"], reps)?
+    let (test_stat, test_out) = time_step(root, blood, ["test"], reps)?
+    let (lint, lint_out) = time_step(root, blood, ["lint", "--json"], reps)?
+    let (build, _) = time_step(root, blood, ["build"], reps)?
+    let (run_full, full_out) = time_step(root, blood, ["run", "--", "full", "."], reps)?
     let (dialysis_full, _) = time_step(root, "./dialysis", ["full", "."], reps)?
     let (demo, _) = time_step(root, "./demo/demo.sh", [], 2u64)?
     let again = run_timed(root, "./dialysis", ["full", "."])?
@@ -73,7 +74,7 @@ priv fn run_timed(root: str, program: str, args: Vec<str>) -> TimedRun needs { s
 priv fn build_command(root: str, program: str, args: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command("/bin/sh")
     std.sys.arg(mut cmd, "-c")
-    std.sys.arg(mut cmd, "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false PATH=/home/graff/.blood/bin:/home/graff/.blood/toolchains/v0.0.22:/home/graff/.local/bin:/usr/local/bin:/usr/bin:/bin exec \"$@\"")
+    std.sys.arg(mut cmd, "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false exec \"$@\"")
     std.sys.arg(mut cmd, "sh")
     std.sys.arg(mut cmd, program)
     for a in args { std.sys.arg(mut cmd, a) }

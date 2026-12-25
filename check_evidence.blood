@@ -1,0 +1,51 @@
+namespace dialysis
+
+priv const COVERAGE_FLOOR: f64 = 0.80
+priv const CRAP_LIMIT: f64 = 10.0
+
+pub fn coverage_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.trace.status != 0u8 {
+        out.push(trace_error("coverage", facts.trace.error))
+        return out
+    }
+    if facts.trace.lf == 0u64 {
+        out.push(empty_trace("coverage"))
+        return out
+    }
+    let ratio = facts.trace.lh.to_f64() / facts.trace.lf.to_f64()
+    if ratio < COVERAGE_FLOOR { out.push(line_coverage_finding(ratio)) }
+    out
+}
+
+pub fn crap_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.trace.status != 0u8 {
+        out.push(crap_trace_error(facts.trace.error))
+        return out
+    }
+    for s in facts.trace.scores {
+        if s.crap > CRAP_LIMIT { out.push(crap_limit_finding(s)) }
+    }
+    out
+}
+
+priv fn trace_error(check: str, error: str) -> Finding {
+    Finding { check: check.clone(), file: ".", line: 0u64, rule: "coverage_trace", message: "native coverage trace unavailable: $error" }
+}
+
+priv fn empty_trace(check: str) -> Finding {
+    Finding { check: check.clone(), file: ".", line: 0u64, rule: "coverage_trace", message: "LCOV trace contains no line records" }
+}
+
+priv fn line_coverage_finding(ratio: f64) -> Finding {
+    Finding { check: "coverage", file: ".", line: 0u64, rule: "line_coverage", message: "native line coverage is ${ratio} (floor ${COVERAGE_FLOOR})" }
+}
+
+priv fn crap_trace_error(error: str) -> Finding {
+    Finding { check: "crap", file: ".", line: 0u64, rule: "coverage_trace", message: "cannot score CRAP without a native coverage trace: $error" }
+}
+
+priv fn crap_limit_finding(s: DefScore) -> Finding {
+    Finding { check: "crap", file: s.file.clone(), line: s.line, rule: "crap", message: "${s.name} has CRAP ${s.crap} (cc ${s.cc}, coverage ${s.coverage}, limit ${CRAP_LIMIT})" }
+}

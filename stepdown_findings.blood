@@ -1,0 +1,23 @@
+namespace dialysis
+
+pub fn stepdown_findings(edges: Vec<CallEdge>, decls: Vec<Decl>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for e in edges {
+        let caller_line = line_of(decls, e.caller)
+        let callee_line = line_of(decls, e.callee)
+        if caller_line > callee_line && callee_line > 0u64 {
+            out.push(inverted_finding(e, decls, caller_line, callee_line))
+        }
+    }
+    out
+}
+
+priv fn inverted_finding(e: CallEdge, decls: Vec<Decl>, caller_line: u64, callee_line: u64) -> Finding {
+    Finding {
+        check: "stepdown",
+        file: file_of(decls, e.caller),
+        line: caller_line,
+        rule: "stepdown_order",
+        message: "${e.caller} (line ${caller_line}) calls ${e.callee} (line ${callee_line}) defined above it"
+    }
+}

@@ -1,0 +1,31 @@
+namespace dialysis
+
+pub fn parse_smells(text: str) -> (u64, f64) {
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    let arr = root.field("smells") catch { std.json.Bad { .. } => return (0u64, 0.0) }
+    loop (c: std.json.Cursor = arr, max_cc: u64 = 0u64, depth_sum: f64 = 0.0, exprs_sum: u64 = 0u64) {
+        let .Some(item) = next_item(mut c) else {
+            let avg_depth = if exprs_sum > 0u64 { depth_sum / exprs_sum.to_f64() } else { 0.0 }
+            break (max_cc, avg_depth)
+        }
+        if cursor_str(item, "metric", "") == "wrapper_ratio" {
+            let modules = item.field("modules") catch { std.json.Bad { .. } => continue(c, max_cc, depth_sum, exprs_sum) }
+            let (cc, d, e) = smell_metrics(mut modules)
+            continue(c, std.num.max(max_cc, cc), depth_sum + d, exprs_sum + e)
+        }
+        continue(c, max_cc, depth_sum, exprs_sum)
+    }
+}
+
+pub fn smell_metrics(mut modules: std.json.Cursor) -> (u64, f64, u64) {
+    let max_cc: u64 = 0u64
+    let depth_sum: f64 = 0.0
+    let exprs_sum: u64 = 0u64
+    loop (m: std.json.Cursor = modules, cc: u64 = max_cc, d: f64 = depth_sum, e: u64 = exprs_sum) {
+        let .Some(item) = next_item(mut m) else { break (cc, d, e) }
+        let next_cc = std.num.max(cc, cursor_u64(item, "max_cc", 0u64))
+        let next_d = d + cursor_f64(item, "depth", 0.0)
+        let next_e = e + cursor_u64(item, "exprs", 0u64)
+        continue(m, next_cc, next_d, next_e)
+    }
+}

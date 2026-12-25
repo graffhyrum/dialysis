@@ -1,0 +1,21 @@
+namespace dialysis
+
+pub fn compile_findings(facts: Facts) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    if facts.check_status != 0u8 {
+        out.push(tool_failure("check", "blood_check", "blood check --all-errors failed: ${facts.check_detail}"))
+    }
+    out
+}
+
+pub fn lint_findings(facts: Facts) -> Vec<Finding> {
+    let out = facts.lint_findings.clone()
+    if facts.lint_count > 0u64 && out.is_empty() {
+        out.push(tool_failure("lint", "lint_count", "blood lint --json reported ${facts.lint_count} findings without details"))
+    }
+    out
+}
+
+priv fn tool_failure(check: str, rule: str, message: str) -> Finding {
+    Finding { check: check.clone(), file: ".", line: 0u64, rule: rule.clone(), message: message.clone() }
+}
